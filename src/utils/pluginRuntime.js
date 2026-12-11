@@ -188,6 +188,7 @@ export function normalizeManifest(raw) {
     tags: normalizeTags(raw.tags),
     fields: normalizeFields(raw.fields),
   }
+  if (raw.textInput === false) manifest.textInput = false
   if (raw.entry) manifest.entry = normalizeArchivePath(raw.entry, 'entry')
   if (manifest.entry === 'manifest.json') throw new Error('entry 不能指向 manifest.json')
   if (license) manifest.license = license

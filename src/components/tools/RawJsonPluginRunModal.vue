@@ -35,6 +35,9 @@ const currentPlugin = computed(() => (
   enabledPlugins.value.find(plugin => pluginIdentity(plugin) === pluginRunId.value) || null
 ))
 
+/** 插件声明 textInput:false 时不显示输入文本框；input.text 依然从目标元素带入，插件可按需读取 */
+const showTextInput = computed(() => currentPlugin.value?.textInput !== false)
+
 const pluginOptions = computed(() => enabledPlugins.value.map(plugin => ({
   label: plugin.name,
   value: pluginIdentity(plugin),
@@ -283,7 +286,7 @@ onBeforeUnmount(cancelPreview)
         />
       </div>
 
-      <div class="run-field">
+      <div v-if="showTextInput" class="run-field">
         <label class="run-label" for="plugin-input-text">输入文本</label>
         <NInput
           id="plugin-input-text"
