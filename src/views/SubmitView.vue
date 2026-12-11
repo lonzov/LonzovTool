@@ -8,6 +8,12 @@ import { cardsData, parentMenusData } from '../composables/useSiteData.js'
 import { confirmDialog } from '../composables/useConfirm.js'
 import { GEETEST_CAPTCHA_ID, GEETEST_SCRIPT_URL } from '../constants/geetest.js'
 import { prepareIcon } from '../utils/iconUpload.js'
+import {
+  trackFormError,
+  trackFormStart,
+  trackFormSubmit,
+  trackFormSuccess,
+} from '../utils/analytics.js'
 
 const SUBMIT_URL = '/api/v1/submissions'
 /* 未选图标时预览用站点自身的图标，避免出现空白卡或通用图标 */
@@ -374,7 +380,18 @@ function buildPayload(replaceId = 0, turnstileToken = '') {
   return data
 }
 
+const FORM_NAME = 'submit'
+let formStarted = false
+
+// 表单漏斗：首次聚焦算开始，提交尝试/成功/失败各记一次；只带表单名与失败码，不带填写内容
+function onFormStart() {
+  if (formStarted) return
+  formStarted = true
+  trackFormStart(FORM_NAME)
+}
+
 async function handleSubmit() {
+  trackFormSubmit(FORM_NAME)
   formError.value = ''
   if (!validateCategory()) {
     formError.value = '请选择分类'
@@ -431,6 +448,7 @@ async function performSubmit(replaceId = 0, turnstileToken = '') {
 
     if (!response.ok) {
       const error = payload?.error
+      if (error?.code !== 'duplicate_confirm') trackFormError(FORM_NAME, error?.code)
 
       // 同一网址 + 同一联系方式：先问清楚要不要覆盖，取消则保留表单内容
       if (error?.code === 'duplicate_confirm') {
@@ -516,7 +534,9 @@ async function performSubmit(replaceId = 0, turnstileToken = '') {
     pendingReplaceId = 0
     clearFields()
     message.success('提交成功，审核后会通过你留下的联系方式通知你', { duration: 6000 })
+    trackFormSuccess(FORM_NAME)
   } catch {
+    trackFormError(FORM_NAME, 'network_error')
     formError.value = '网络异常，请检查网络后重试'
   } finally {
     submitting.value = false
@@ -589,6 +609,7 @@ onBeforeUnmount(() => {
         label-placement="top"
         require-mark-placement="right-hanging"
         :disabled="submitting"
+        @focusin.once="onFormStart"
       >
         <div class="form-grid">
           <NFormItem label="标题" path="title">

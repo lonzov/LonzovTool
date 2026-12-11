@@ -2,8 +2,6 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import {
-  NDrawer,
-  NDrawerContent,
   NForm,
   NFormItem,
   NIcon,
@@ -19,13 +17,20 @@ import {
   Send24Regular,
 } from '@vicons/fluent'
 import { useFeedbackDrawer } from '../composables/useFeedbackDrawer.js'
-import { useMobileSheet } from '../composables/useMobileSheet.js'
+import { useAccountAuth } from '../account/accountAuth.js'
 import AppButton from './ui/AppButton.vue'
-import SheetHandle from './ui/SheetHandle.vue'
+import AppDrawer from './ui/AppDrawer.vue'
 import { confirmDialog } from '../composables/useConfirm.js'
 import { GEETEST_CAPTCHA_ID, GEETEST_SCRIPT_URL } from '../constants/geetest.js'
 import TurnstileFallback from './TurnstileFallback.vue'
 import { prepareFeedbackImage } from '../utils/iconUpload.js'
+import {
+  latestLocalError,
+  trackFormError,
+  trackFormStart,
+  trackFormSubmit,
+  trackFormSuccess,
+} from '../utils/analytics.js'
 
 const FEEDBACK_URL = '/api/v1/feedback'
 const MAX_IMAGES = 3
@@ -68,17 +73,13 @@ const DETAIL_PLACEHOLDER = {
 }
 
 const TITLE_PLACEHOLDER = {
-  bug: '一句话说清哪里不对，比如「复制指令只复制了一部分」',
+  bug: '一句话说清出了什么问题',
   suggestion: '一句话说清想增加或改进什么',
-  reminder: '一句话说清想提醒什么',
+  reminder: '一句话说明核心',
 }
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
 const QQ_PATTERN = /^\d{5,12}$/
-
-const props = defineProps({
-  isMobile: { type: Boolean, default: false },
-})
 
 const route = useRoute()
 const { showFeedbackDrawer } = useFeedbackDrawer()
@@ -87,6 +88,30 @@ const formRef = ref(null)
 const message = useMessage()
 const imageInput = ref(null)
 const images = ref([])
+const { account, ensureLoaded } = useAccountAuth()
+// 最近一次本地留存的报错：只在抽屉打开时读取，用于一键填入详情
+const recentError = ref(null)
+
+const accountLabel = computed(() => {
+  const current = account.value
+  if (!current) return ''
+  const name = String(current.name || '')
+  const email = String(current.email || '')
+  if (name && name !== email) return name
+  return email || `UID ${current.uid || ''}`
+})
+
+const recentErrorSummary = computed(() => {
+  const row = recentError.value
+  if (!row) return ''
+  return row.uploaded && row.ref ? `${row.ref} · ${row.message}` : row.message
+})
+
+const contactPlaceholder = computed(() =>
+  account.value
+    ? '推荐留个邮箱或 QQ 更快联系你'
+    : '选填：留个能联系到你的邮箱或 QQ',
+)
 
 const form = reactive({
   kind: 'bug',
@@ -134,24 +159,19 @@ let draftRestored = false
 let captchaSetupStarted = false
 let imageSeq = 0
 
-const { mobile, sheetPlacement, sheetWidth, sheetHeight, sheetHeaderStyle, sheetStyle } =
-  useMobileSheet(() => props.isMobile, {
-    width: 640,
-    desktopStyle: {
-      background: 'var(--background)',
-      borderLeft: '1px solid var(--border)',
-      boxShadow: 'var(--shadow-drawer)',
-    },
-  })
+const DESKTOP_STYLE = {
+  background: 'var(--background)',
+  borderLeft: '1px solid var(--border)',
+  boxShadow: 'var(--shadow-drawer)',
+}
 
 const rules = {
   title: { required: true, message: '请用一句话说清哪里不对', trigger: ['input', 'blur'] },
   contact: [
-    { required: true, message: '请填写联系方式', trigger: ['input', 'blur'] },
     {
       validator(_rule, value) {
         const text = (value || '').trim()
-        if (!text) return new Error('请填写邮箱或 QQ 号')
+        if (!text) return true
         if (EMAIL_PATTERN.test(text) || QQ_PATTERN.test(text)) return true
         return new Error('请填写有效的邮箱，或 5–12 位数字 QQ 号')
       },
@@ -418,7 +438,18 @@ function readableError(error, response) {
   return error.message || '提交失败，请稍后重试'
 }
 
+const FORM_NAME = 'feedback'
+let formStarted = false
+
+// 表单漏斗：抽屉每次打开后重新计一次开始；只带表单名与失败码，不带填写内容
+function onFormStart() {
+  if (formStarted) return
+  formStarted = true
+  trackFormStart(FORM_NAME)
+}
+
 async function handleSubmit() {
+  trackFormSubmit(FORM_NAME)
   formError.value = ''
   if (imageBusy.value) {
     formError.value = '截图还在处理中，请稍等再提交'
@@ -465,6 +496,7 @@ async function performSubmit(turnstileToken = '') {
 
     if (!response.ok) {
       const error = payload?.error
+      trackFormError(FORM_NAME, error?.code)
       formError.value = readableError(error, response)
       if (error?.code === 'captcha_fallback_required') {
         const ticket = error.meta?.fallback_token || ''
@@ -508,7 +540,9 @@ async function performSubmit(turnstileToken = '') {
     clearDraft()
     resetForm()
     mode.value = 'success'
+    trackFormSuccess(FORM_NAME)
   } catch {
+    trackFormError(FORM_NAME, 'network_error')
     formError.value = '网络异常，请检查网络后重试'
   } finally {
     submitting.value = false
@@ -572,7 +606,35 @@ function closeDrawer() {
   showFeedbackDrawer.value = false
 }
 
+function refreshRecentError() {
+  recentError.value = latestLocalError()
+}
+
+function insertRecentError() {
+  const row = recentError.value
+  if (!row) return
+  const lines = ['【最近错误】']
+  if (row.uploaded && row.ref) lines.push(`编号：${row.ref}`)
+  lines.push(`时间：${new Date(row.time).toLocaleString('zh-CN', { hour12: false })}`)
+  if (row.path) lines.push(`页面：${row.path}`)
+  lines.push(`错误：${row.message}`)
+  const appended = `${form.detail.trim()}\n\n${lines.join('\n')}`.trim()
+  if (appended.length > 2000) {
+    message.warning('详细描述已接近长度上限，先精简内容再插入')
+    return
+  }
+  form.detail = appended
+  recentError.value = null
+  message.success('已插入最近错误')
+}
+
+function dismissRecentError() {
+  recentError.value = null
+}
+
 function prepareOnOpen() {
+  ensureLoaded?.()
+  refreshRecentError()
   if (!draftRestored) {
     draftRestored = true
     restoreDraft()
@@ -586,6 +648,7 @@ function prepareOnOpen() {
 watch(showFeedbackDrawer, (show) => {
   if (show) {
     prepareOnOpen()
+    formStarted = false
     return
   }
   // 结果页只属于当次提交：抽屉关掉再打开应当是一张干净的空白表单
@@ -619,22 +682,14 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <NDrawer
+  <AppDrawer
     :show="showFeedbackDrawer"
-    :placement="sheetPlacement"
-    :width="sheetWidth"
-    :height="sheetHeight"
-    :z-index="2100"
-    :style="sheetStyle"
+    title="建议反馈"
+    :width="640"
+    :desktop-style="DESKTOP_STYLE"
+    :body-content-style="{ padding: '0' }"
     @update:show="showFeedbackDrawer = $event"
   >
-    <SheetHandle v-if="mobile" :show="showFeedbackDrawer" @close="showFeedbackDrawer = false" />
-    <NDrawerContent
-      title="建议反馈"
-      closable
-      :body-content-style="{ padding: '0' }"
-      :header-style="sheetHeaderStyle"
-    >
       <div class="fb-body">
       <div v-if="mode === 'success'" class="fb-done">
         <NIcon :component="CheckmarkCircle24Regular" :size="42" class="fb-done-icon" />
@@ -661,6 +716,7 @@ onBeforeUnmount(() => {
         require-mark-placement="right-hanging"
         :disabled="submitting"
         class="fb-form"
+        @focusin.once="onFormStart"
       >
         <NFormItem label="类型">
           <NRadioGroup v-model:value="form.kind" name="feedback-kind" class="fb-type">
@@ -679,8 +735,17 @@ onBeforeUnmount(() => {
           />
         </NFormItem>
 
-        <NFormItem label="联系方式" path="contact">
-          <NInput v-model:value="form.contact" maxlength="120" placeholder="留个能联系到你的邮箱或 QQ" />
+        <NFormItem label="联系方式（选填）" path="contact">
+          <div class="fb-contact">
+            <NInput
+              v-model:value="form.contact"
+              maxlength="120"
+              :placeholder="contactPlaceholder"
+            />
+            <p v-if="accountLabel" class="fb-contact-hint">
+              已登录 {{ accountLabel }}，处理结果会通过站内信通知，可不填联系方式
+            </p>
+          </div>
         </NFormItem>
 
         <NFormItem label="相关页面（选填）">
@@ -721,6 +786,19 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </NFormItem>
+
+        <div v-if="recentError" class="fb-error-suggestion" role="status">
+          <div class="fb-error-suggestion-main">
+            <span class="fb-error-suggestion-title">检测到你最近遇到错误</span>
+            <span class="fb-error-suggestion-text">{{ recentErrorSummary }}</span>
+          </div>
+          <div class="fb-error-suggestion-actions">
+            <AppButton variant="outline" size="xs" @click="insertRecentError">
+              插入到描述
+            </AppButton>
+            <AppButton variant="text" size="xs" @click="dismissRecentError">忽略</AppButton>
+          </div>
+        </div>
 
         <NFormItem label="图片上传（选填）">
           <div class="fb-images">
@@ -792,8 +870,7 @@ onBeforeUnmount(() => {
         </div>
       </NForm>
       </div>
-    </NDrawerContent>
-  </NDrawer>
+  </AppDrawer>
 
   <TurnstileFallback
     ref="turnstileRef"
@@ -1028,5 +1105,61 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 10px;
   margin-top: 6px;
+}
+
+.fb-contact {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+
+.fb-contact-hint {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+}
+
+.fb-error-suggestion {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin: -2px 0 14px;
+  padding: 10px 12px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-md);
+  background: var(--muted);
+}
+
+.fb-error-suggestion-main {
+  display: flex;
+  flex-direction: column;
+  /* 文本列按 260px 起步吃满整行：宽度不够时让两个操作整体换行，而不是把报错信息挤成多行 */
+  flex: 1 1 260px;
+  gap: 3px;
+  min-width: 0;
+}
+
+.fb-error-suggestion-title {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.fb-error-suggestion-text {
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+
+.fb-error-suggestion-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 </style>
