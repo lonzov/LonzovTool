@@ -97,10 +97,13 @@ function changeType(next) {
   nextTick(focusPrimary)
 }
 
-/** 插件入口只对顶层文本元素开放：生成结果要么改写这段文本，要么替换这个元素 */
+/** 插件入口对顶层文本与翻译键元素开放：生成结果直接改写这段文本，或替换当前元素 */
 function openPluginsHere() {
   if (elIndex.value < 0) return
-  openPluginRun({ targetIdx: elIndex.value, text: props.el.text })
+  openPluginRun({
+    targetIdx: elIndex.value,
+    text: type.value === 'text' ? props.el.text : '',
+  })
 }
 
 function focusPrimary() {
@@ -343,7 +346,7 @@ onBeforeUnmount(() => {
           颜色表
         </AppButton>
         <AppButton
-          v-if="type === 'text' && depth === 0 && elIndex >= 0"
+          v-if="(type === 'text' || type === 'translate') && depth === 0 && elIndex >= 0"
           variant="text"
           size="xs"
           :icon="PuzzlePiece24Regular"
