@@ -1,5 +1,7 @@
+import { matchesShortcut } from './useShortcuts.js'
+
 /**
- * 全站 § 插入快捷键（Ctrl+;）。
+ * 全站 § 插入快捷键（默认 Ctrl+;，可在编辑器设置里改）。
  *
  * § 在常见键盘上没有直接按键，MC 文本输入却高频使用；监听放在 document 捕获阶段，
  * 所有页面的输入框、文本域与可编辑区统一生效，不必在每个组件里重复注册。
@@ -52,9 +54,8 @@ export function installSectionSignShortcut() {
   if (typeof document === 'undefined') return () => {}
 
   function onKeydown(event) {
-    // 按物理键位识别分号，中文/其它键盘布局下 Ctrl+; 的 key 可能不是 ';'
-    if (!event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return
-    if (event.code !== 'Semicolon') return
+    // 绑定值来自设置面板，修改后即时生效；捕获组合键期间不会命中
+    if (!matchesShortcut('insert-section', event)) return
     // 输入法组合键（选词、切候选）优先，不能在这里抢按键
     if (event.isComposing || event.keyCode === 229) return
 
@@ -62,6 +63,8 @@ export function installSectionSignShortcut() {
     if (!target) return
 
     event.preventDefault()
+    // 同一组合若也被其它快捷键占用，只执行插入，不再向下传给页面级快捷键
+    event.stopPropagation()
     if (target.isContentEditable) insertIntoEditable(target, '§')
     else insertIntoInput(target, '§')
   }

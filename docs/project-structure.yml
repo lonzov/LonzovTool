@@ -70,7 +70,8 @@ src:
       RawJsonCard.vue: T显编辑器：卡片外壳（底色/描边/标题行），预览与输出三类卡共用
       RawJsonOutputCard.vue: T显编辑器：JSON 输出卡，JSON 模式下换成游戏渲染
       RawJsonCommandCard.vue: T显编辑器：命令输出卡（字符数 + 复制命令）
-      RawJsonSettingsDrawer.vue: T显编辑器桌面端：右侧设置抽屉（指令配置/工具/来源说明）
+      RawJsonSettingsDrawer.vue: T显编辑器桌面端：右侧设置抽屉（指令配置/数据/快捷键/插件/来源说明），快捷键页在同一抽屉内切换
+      RawJsonShortcutPanel.vue: T显编辑器：快捷键设置页，点击组合键录制新绑定，失焦保存、Esc 关闭，滚轮缩放只展示不可改
       RawJsonSettingsSheet.vue: T显编辑器紧凑布局：底部设置面板（配置/导入/语言包/清空/输出）
       RawJsonEditModal.vue: T显编辑器移动端：编辑/添加元素弹窗
       RawJsonImportModal.vue: T显编辑器：导入指令弹窗
@@ -202,7 +203,8 @@ src:
     useRawJsonRenderMode.js: T显编辑器渲染模式（游戏 / JSON）状态与 localStorage 持久化（模块级单例）
     useClientOutdated.js: 接口代次淘汰的识别与处置，提示当前页面过期并触发一次更新检查（不强制刷新）
     useResendCountdown.js: 邮件验证码重发的 60 秒冷却倒计时，登录两步验证、账号页开关与注册发码共用
-    useSectionSignShortcut.js: 全站快捷键 Ctrl+; 在光标处插入 §，覆盖输入框、文本域与可编辑区
+    useSectionSignShortcut.js: 全站快捷键（默认 Ctrl+;）在光标处插入 §，覆盖输入框、文本域与可编辑区
+    useShortcuts.js: 快捷键注册表与持久化绑定，设置面板改写后各组件按 id 即时生效
     useSiteData.js: 站点动态数据的唯一入口，构建期快照 ref、卡片反查/域名白名单派生函数与运行时低频同步；同步可取消并识别 410 与 min_supported
     useSidebarSection.js: 侧边栏分类栏的动态内容注册表，页面模块挂载期接管分类栏，未接管时回落首页分类
     useSidebarMenuLayout.js: 常驻侧边栏的布局偏好，入口顺序与折叠进「更多」的归属，localStorage 持久化

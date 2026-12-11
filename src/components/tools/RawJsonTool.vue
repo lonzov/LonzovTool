@@ -38,6 +38,7 @@ import { loadSimFromStorage, disposeSimulator } from '../../composables/useRawJs
 import { loadRenderMode } from '../../composables/useRawJsonRenderMode.js'
 import { startObfuscateTimer, stopObfuscateTimer } from '../../vendor/mcfc/mcfc.js'
 import { reduceMotion } from '../../composables/useMotion.js'
+import { isShortcutCapturing, matchesShortcut } from '../../composables/useShortcuts.js'
 
 defineProps({
   tabPath: { type: String, default: '' },
@@ -95,14 +96,18 @@ function nudgeJsonRatio(direction) {
 // 键盘快捷键。Escape 不在这里处理：弹层自己带 closeOnEsc，且会在下拉菜单
 // 已经消费掉 Esc 时跳过关闭，document 级监听做不到这层判断，只会连带误关。
 function handleKeydown(e) {
-  if ((e.ctrlKey || e.metaKey) && e.key === 'z' && !e.shiftKey) {
+  // 设置面板正在录制新组合键时，旧绑定一律让路
+  if (isShortcutCapturing()) return
+  if (matchesShortcut('undo', e)) {
     e.preventDefault(); undo()
+    return
   }
-  if ((e.ctrlKey || e.metaKey) && ((e.key === 'z' && e.shiftKey) || e.key === 'y')) {
+  if (matchesShortcut('redo', e)) {
     e.preventDefault(); redo()
+    return
   }
-  // Ctrl/Alt + 回车收起展开的元素：编辑区里回车是换行，这个组合正好用来结束编辑
-  if (e.key === 'Enter' && (e.ctrlKey || e.altKey) && inlineIdx.value !== null) {
+  // 编辑区里回车是换行，组合键正好用来结束编辑、收起展开的元素条
+  if (inlineIdx.value !== null && matchesShortcut('finish-edit', e)) {
     e.preventDefault()
     stopInlineEdit()
   }
