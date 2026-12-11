@@ -67,6 +67,7 @@ hello.world.zip
 | `license`     |      | 开源声明档位，见下文                                                               |
 | `changelog`   |      | 仅zip：更新日志的相对路径                                                          |
 | `fields`      |      | 参数表单，规则同前面几篇                                                           |
+| `textInput`   |      | 设为 `false` 时运行弹窗不显示输入文本框；不用 `input.text` 的插件建议关掉           |
 
 ## author字段是做什么的
 
