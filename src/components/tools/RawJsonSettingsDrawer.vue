@@ -126,6 +126,7 @@ function openPlugins() {
 /* 危险操作平时与普通按钮同款，悬停时才提示后果 */
 .rj-danger-hover:hover:not(:disabled) {
   border-color: var(--destructive);
+  background: color-mix(in srgb, var(--destructive) 10%, transparent);
   color: var(--destructive);
 }
 .rj-about {
