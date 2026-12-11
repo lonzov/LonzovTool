@@ -75,7 +75,8 @@ function nearestColor(palette, hex) {
 function styleCode(style) {
   if (style === 'bold') return '§l'
   if (style === 'italic') return '§o'
-  if (style === 'underline') return '§n'
+  // 小写 §n 是材料铜色，下划线要用大写 §N；宿主预览与插件产出保持同一约定
+  if (style === 'underline') return '§N'
   return ''
 }
 
