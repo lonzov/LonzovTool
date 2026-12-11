@@ -1,12 +1,12 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
-import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { NIcon, useMessage } from 'naive-ui'
+import { useRoute, useRouter } from 'vue-router'
+import { NIcon } from 'naive-ui'
 import { Warning24Regular } from '@vicons/fluent'
 import { useSidebarSectionProvider } from '../composables/useSidebarSection.js'
 import AppButton from '../components/ui/AppButton.vue'
 import ConsolePageHeader from './components/ConsolePageHeader.vue'
-import SensitiveActionModal from './components/SensitiveActionModal.vue'
+import VerifyIdentityModal from '../account/components/VerifyIdentityModal.vue'
 import {
   SYSTEM_CONSOLE_GROUP,
   findConsoleNav,
@@ -14,13 +14,13 @@ import {
   visibleConsoleNav,
 } from './consoleNav.js'
 import { useConsoleAuth } from './consoleAuth.js'
+import { consoleFetch, setElevationRequiredHandler } from './consoleRequest.js'
 import { provideConsolePermissions } from './usePermissions.js'
 import { useSensitiveTrust } from './useSensitiveTrust.js'
 
 const route = useRoute()
 const router = useRouter()
-const message = useMessage()
-const { account, mustChangePassword, permissionsReady, logout, verify } = useConsoleAuth()
+const { mustChangePassword, permissionsReady, verify } = useConsoleAuth()
 const { can } = provideConsolePermissions()
 
 const {
@@ -48,21 +48,19 @@ const current = computed(() => {
 // 目录里没权限的项不渲染，直接在地址栏输进来的同样拦下：权限未就绪前不能判定，等 /me 回来
 const denied = computed(() => {
   const required = route.meta.permission
-  return !!required && !can(required)
+  if (required) return !can(required)
+  // 一个页面命中多个权限点中的任意一个即可访问（如运营统计按模块下发）
+  const anyOf = route.meta.permissions
+  return Array.isArray(anyOf) && anyOf.length > 0 && !anyOf.some((codename) => can(codename))
 })
-const roleLabel = computed(() => (account.value?.roles || []).join(' · '))
 
-async function handleLogout() {
-  try {
-    await logout()
-  } catch (e) {
-    // 本地已经解绑，但远端会话没被作废（HttpOnly Cookie 只能由服务端清），如实告知
-    message.warning(`本地已退出，但未能通知服务端注销会话：${e?.message || '请求失败'}`)
-  }
-  router.push('/console/login')
-}
+/** 提权窗口过期时任何控制台接口都会回 elevation_required：统一送去提权页，不要回登录页 */
+setElevationRequiredHandler(() => {
+  const target = route.fullPath
+  router.replace({ path: '/console/login', query: { redirect: target } }).catch(() => {})
+})
 
-// 本地账号痕迹只是体验层，进控制台必须问一次服务端：过期、被吊销或手工伪造的凭证都过不了这一步
+// 会话有效性以服务端为准：过期、被吊销或提权过期都由 `/me` 这一个接口判定
 async function checkSession() {
   checking.value = true
   sessionError.value = ''
@@ -70,7 +68,11 @@ async function checkSession() {
     await verify()
   } catch (e) {
     if (e?.code === 'unauthorized') {
-      router.replace({ path: '/console/login', query: { redirect: route.fullPath } })
+      router.replace({ path: '/login', query: { redirect: route.fullPath } }).catch(() => {})
+      return
+    }
+    if (e?.code === 'elevation_required') {
+      router.replace({ path: '/console/login', query: { redirect: route.fullPath } }).catch(() => {})
       return
     }
     // 网络或服务端问题不等于登录失效，不能因此把人踢下线
@@ -118,27 +120,14 @@ useSidebarSectionProvider('console', () => ({
     <div v-if="mustChangePassword" class="password-banner" role="status">
       <NIcon :component="Warning24Regular" :size="15" class="password-banner-icon" />
       <span class="password-banner-text">当前是临时密码，请先修改密码</span>
-      <AppButton variant="outline" size="sm" to="/console/account">去修改</AppButton>
+      <AppButton variant="outline" size="sm" to="/account">去修改</AppButton>
     </div>
 
     <ConsolePageHeader
       :icon="current.icon"
       :title="current.title"
       :description="current.description"
-    >
-      <template #extra>
-        <RouterLink
-          v-if="account"
-          class="account-chip"
-          to="/console/account"
-          :title="account.email ? `我的账号 · ${account.email}` : '我的账号'"
-        >
-          <span class="account-chip-name">{{ account.name }}</span>
-          <span v-if="roleLabel" class="account-chip-role">{{ roleLabel }}</span>
-        </RouterLink>
-        <AppButton variant="text" size="sm" @click="handleLogout">退出</AppButton>
-      </template>
-    </ConsolePageHeader>
+    />
 
     <p v-if="!permissionsReady && checking" class="console-gate">正在校验会话…</p>
     <div v-else-if="!permissionsReady" class="console-gate">
@@ -150,9 +139,12 @@ useSidebarSectionProvider('console', () => ({
     <p v-else-if="denied" class="console-gate">没有访问权限</p>
     <RouterView v-else />
 
-    <SensitiveActionModal
+    <VerifyIdentityModal
       v-model:show="trustModalOpen"
+      :client="consoleFetch"
+      base-path="/api/v1/console/verify"
       :description="trustModalDescription"
+      :z-index="2200"
       @verified="resolveVerification"
       @update:show="onTrustModalShow"
     />
@@ -204,56 +196,6 @@ useSidebarSectionProvider('console', () => ({
 .password-banner .app-btn:hover {
   border-color: color-mix(in srgb, var(--warning) 48%, transparent);
   background: color-mix(in srgb, var(--warning) 20%, transparent);
-}
-
-/* 页头账号胶囊。类名刻意不叫 console-account：页面根节点若同名会被这里的
-   圆角与描边命中（父组件的 scoped 样式会作用到子组件根节点） */
-.account-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-full);
-  corner-shape: round;
-  white-space: nowrap;
-  text-decoration: none;
-  transition: border-color 0.4s ease, background-color 0.2s ease;
-}
-
-.account-chip:hover {
-  background: var(--accent);
-}
-
-.account-chip-name {
-  font-size: 0.78rem;
-  font-weight: 500;
-  color: var(--foreground);
-  transition: color 0.4s ease;
-}
-
-.account-chip-role {
-  font-size: 0.72rem;
-  color: var(--subtle-foreground);
-  transition: color 0.4s ease;
-}
-
-@media (width <= 560px) {
-  .account-chip {
-    gap: 4px;
-    padding: 3px 8px;
-  }
-
-  .account-chip-role {
-    display: none;
-  }
-
-  .account-chip-name {
-    max-width: 8em;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
 }
 
 .console-gate {

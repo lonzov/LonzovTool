@@ -19,7 +19,7 @@ import {
 } from '@vicons/fluent'
 import AppButton from '../../components/ui/AppButton.vue'
 import AppModal from '../../components/ui/AppModal.vue'
-import { submitOnEnter } from '../enterSubmit.js'
+import { submitOnEnter } from '../../utils/enterSubmit.js'
 import ConsolePanel from '../components/ConsolePanel.vue'
 import ConsoleSkeleton from '../components/ConsoleSkeleton.vue'
 import { consoleFetch } from '../consoleRequest.js'
@@ -47,10 +47,49 @@ const form = ref({
   displayName: '',
   password: '',
   roles: [],
+  /** 已分配但当前不可授予的角色：只读展示，保存时不回传 */
+  lockedRoles: [],
   grants: [],
   disabled: false,
 })
 const editorSaving = ref(false)
+
+/**
+ * 可授予的角色。后端对不可授予的角色标 `grantable: false`；
+ * 字段缺失时按可授予处理，兼容尚未升级的服务端。
+ * 目录里查不到的角色按不可授予处理：它已不在可分配集合里，回传只会被服务端拒绝，
+ * 但账号上确实持有，所以只读展示而不是悄悄丢掉。
+ */
+function isRoleGrantable(key) {
+  const role = catalog.value.roles.find((item) => item.key === key)
+  return role ? role.grantable !== false : false
+}
+
+const grantableRoles = computed(() => catalog.value.roles.filter((role) => role.grantable !== false))
+
+/** 角色集合的比较键：服务端按集合语义保存，顺序不算改动 */
+function rolesKey(roles) {
+  return [...roles].sort().join('\u0000')
+}
+
+/** 授权集合的比较键：同一权限点的多个范围也按集合比较 */
+function grantsKey(grants) {
+  return grants
+    .map((grant) => `${grant.codename}\u0000${grant.scope || ''}`)
+    .sort()
+    .join('\u0001')
+}
+
+/** 编辑时的基线：PATCH 只带用户真正改过的字段，省略即「不修改」 */
+const baseline = ref({ roles: [], grants: '', disabled: false })
+
+/**
+ * 存在不可授予角色时角色区整体只读：操作者无法在请求里表达这些角色，
+ * 一旦提交 roles 就等于把它们清掉，所以这次保存干脆不带 roles。
+ */
+const roleReadOnly = computed(
+  () => editor.value.mode === 'edit' && form.value.lockedRoles.length > 0,
+)
 
 const reset = ref({ show: false, id: 0, email: '', password: '', saving: false })
 /* 停用账号、重置他人密码都属于敏感操作：先过一次身份确认再执行 */
@@ -234,9 +273,11 @@ function openCreate() {
     displayName: '',
     password: '',
     roles: [],
+    lockedRoles: [],
     grants: grantRowsOf([]),
     disabled: false,
   }
+  baseline.value = { roles: [], grants: grantsKey([]), disabled: false }
 }
 
 function openEdit(item) {
@@ -246,9 +287,17 @@ function openEdit(item) {
     // 服务端没填显示名时 name 回落到邮箱，编辑框里应当留空而不是把邮箱填进去
     displayName: item.name === item.email ? '' : item.name,
     password: '',
-    roles: [...item.roles],
+    // 不可授予的角色拆出来只读展示：留在勾选组里既没有对应选项，也会被当成一次新的授予提交
+    roles: item.roles.filter((key) => isRoleGrantable(key)),
+    lockedRoles: item.roles.filter((key) => !isRoleGrantable(key)),
     grants: grantRowsOf(item.grants),
     disabled: item.disabled,
+  }
+  // 基线取表单回填后的值：回填过程会拆分范围，直接比原始载荷会把「没改」误判成改动
+  baseline.value = {
+    roles: [...form.value.roles],
+    grants: grantsKey(collectGrants()),
+    disabled: form.value.disabled,
   }
 }
 
@@ -262,8 +311,10 @@ async function save() {
     if (!form.value.email.trim() || !form.value.password) return
     if (createPasswordCheck.value.blocked) return
   }
-  // 默认拒绝：没有任何角色与权限点的账号能登录成功，但进去后什么也看不到
-  if (!roles.length && !grants.length) {
+  // 默认拒绝：没有任何角色与权限点的账号能登录成功，但进去后什么也看不到。
+  // 不可授予的角色仍算「已有授权」，否则只持有这类角色的账号会被误判成无授权。
+  const roleCount = roles.length + form.value.lockedRoles.length
+  if (!roleCount && !grants.length) {
     editor.value.error = '至少分配一个角色或权限点，否则该账号无法进入控制台'
     return
   }
@@ -284,8 +335,6 @@ async function save() {
 
 async function runSave() {
   const displayName = form.value.displayName.trim()
-  const roles = [...form.value.roles]
-  const grants = collectGrants()
   editorSaving.value = true
   editor.value.error = ''
   emailFieldError.value = { status: '', message: '' }
@@ -297,15 +346,27 @@ async function runSave() {
           email: form.value.email.trim(),
           display_name: displayName,
           password: form.value.password,
-          roles,
-          grants,
+          roles: [...form.value.roles],
+          grants: collectGrants(),
         }),
       })
       message.success('账号已创建，初始密码在首次登录后必须修改')
     } else {
+      // PATCH 是「省略即不修改」：只带用户真的改过的字段，避免一次保存连带覆盖其他项
+      const grants = collectGrants()
+      const body = { display_name: displayName }
+      if (!roleReadOnly.value && rolesKey(form.value.roles) !== rolesKey(baseline.value.roles)) {
+        body.roles = [...form.value.roles]
+      }
+      if (grantsKey(grants) !== baseline.value.grants) {
+        body.grants = grants
+      }
+      if (form.value.disabled !== baseline.value.disabled) {
+        body.disabled = form.value.disabled
+      }
       await consoleFetch(`${ACCOUNTS_URL}/${editor.value.id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ display_name: displayName, roles, grants, disabled: form.value.disabled }),
+        body: JSON.stringify(body),
       })
       message.success('已保存修改')
     }
@@ -551,14 +612,27 @@ async function runReset() {
         </NFormItem>
 
         <NFormItem label="角色">
-          <NCheckboxGroup v-model:value="form.roles" class="role-group">
-            <NCheckbox v-for="role in catalog.roles" :key="role.key" :value="role.key" class="role-option">
-              <span class="role-text">
-                <span class="role-name">{{ role.name }}<span class="role-key">{{ role.key }}</span></span>
-                <span class="role-desc">{{ role.description }}</span>
-              </span>
-            </NCheckbox>
-          </NCheckboxGroup>
+          <div class="role-block">
+            <NCheckboxGroup v-model:value="form.roles" class="role-group">
+              <NCheckbox
+                v-for="role in grantableRoles"
+                :key="role.key"
+                :value="role.key"
+                :disabled="roleReadOnly"
+                class="role-option"
+              >
+                <span class="role-text">
+                  <span class="role-name">{{ role.name }}<span class="role-key">{{ role.key }}</span></span>
+                  <span class="role-desc">{{ role.description }}</span>
+                </span>
+              </NCheckbox>
+            </NCheckboxGroup>
+            <!-- 已分配但当前不可授予：只读展示，保存时原样留在账号上，不回传也不允许再加 -->
+            <div v-if="form.lockedRoles.length" class="role-locked">
+              <span class="role-locked-label">已分配但不可授予</span>
+              <span v-for="key in form.lockedRoles" :key="key" class="role-tag">{{ roleLabel(key) }}</span>
+            </div>
+          </div>
         </NFormItem>
 
         <div class="grants-block">
@@ -856,6 +930,34 @@ async function runReset() {
   flex-direction: column;
   gap: 10px;
   width: 100%;
+}
+
+.role-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+}
+
+/* 不可授予角色沿用列表里的角色标签观感，但整行明确标成「只读」语义：
+   用底色与说明文字表达，不靠加粗或降低对比度把信息藏起来 */
+.role-locked {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--muted);
+  transition: border-color 0.4s ease, background-color 0.4s ease;
+}
+
+.role-locked-label {
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--foreground);
+  transition: color 0.4s ease;
 }
 
 .role-option {

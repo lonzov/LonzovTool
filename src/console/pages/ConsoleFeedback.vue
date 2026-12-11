@@ -32,7 +32,7 @@ import { confirmDialog } from '../../composables/useConfirm.js'
 import { copyText } from '../../utils/clipboard.js'
 import { consoleFetch } from '../consoleRequest.js'
 import { useSensitiveTrust } from '../useSensitiveTrust.js'
-import { openImageLightbox } from '../useImageLightbox.js'
+import { openImageLightbox } from '../../composables/useImageLightbox.js'
 import { useIsMobile } from '../../composables/useIsMobile.js'
 import { useMobileSheet } from '../../composables/useMobileSheet.js'
 import { usePermissions } from '../usePermissions.js'
@@ -122,19 +122,17 @@ const notify = ref({
   subject: '',
   body: '',
   sending: false,
+  accountLinked: false,
 })
 
 const NOTIFICATION_LABEL = {
   email: '已发',
+  inbox: '已发站内信',
   manual: '已发',
   failed: '无法通知',
 }
 
 const emptyText = computed(() => '没有符合条件的反馈')
-
-function notifySent(item) {
-  return item?.notification_status === 'email'
-}
 
 function gotUnauthorized(e) {
   if (e?.code !== 'unauthorized') return false
@@ -339,6 +337,7 @@ async function openNotify(item) {
       subject: first?.subject || '',
       body: first?.body || '',
       sending: false,
+      accountLinked: first?.account_linked === true,
     }
   } catch (e) {
     if (gotUnauthorized(e)) return
@@ -362,9 +361,12 @@ async function sendNotify(payload) {
     )
     Object.assign(item, updated)
     notify.value.show = false
-    message.success(
-      payload.channel === 'manual' ? '已标记为人工通知' : '通知邮件已发送',
-    )
+    const sentLabel = {
+      email: '通知邮件已发送',
+      inbox: '站内信已发送',
+      manual: '已标记为人工通知',
+    }
+    message.success(sentLabel[payload.channel] || '通知已发送')
   } catch (e) {
     if (gotUnauthorized(e)) return
     if (e?.code === 'rate_limited') {
@@ -766,7 +768,7 @@ onMounted(async () => {
               <span
                 class="notify-state"
                 :class="{
-                  'notify-state--sent': ['email', 'manual'].includes(detail.item.notification_status),
+                  'notify-state--sent': ['email', 'inbox', 'manual'].includes(detail.item.notification_status),
                   'notify-state--failed': detail.item.notification_status === 'failed',
                 }"
               >
@@ -781,11 +783,11 @@ onMounted(async () => {
                   variant="outline"
                   size="sm"
                   :icon="Mail24Regular"
-                  :disabled="notifySent(detail.item) || notifyLoadingId === detail.item.id"
+                  :disabled="notifyLoadingId === detail.item.id"
                   :loading="notifyLoadingId === detail.item.id"
                   @click="openNotify(detail.item)"
                 >
-                  {{ notifySent(detail.item) ? '已发送' : '发送邮件' }}
+                  发送通知
                 </AppButton>
                 <AppButton
                   variant="outline"
@@ -807,11 +809,17 @@ onMounted(async () => {
               <div class="meta-row">
                 <dt>联系方式</dt>
                 <dd>
-                  <a v-if="isEmail(detail.item.contact)" class="meta-link" :href="`mailto:${detail.item.contact}`">
+                  <span v-if="!detail.item.contact">未填写</span>
+                  <a
+                    v-else-if="isEmail(detail.item.contact)"
+                    class="meta-link"
+                    :href="`mailto:${detail.item.contact}`"
+                  >
                     {{ detail.item.contact }}
                   </a>
                   <span v-else>{{ detail.item.contact }}</span>
                   <AppButton
+                    v-if="detail.item.contact"
                     variant="text"
                     size="xs"
                     icon-only
@@ -820,6 +828,10 @@ onMounted(async () => {
                     @click="copyContact(detail.item.contact, $event.currentTarget)"
                   />
                 </dd>
+              </div>
+              <div v-if="detail.item.account_uid" class="meta-row">
+                <dt>提交账号</dt>
+                <dd>UID {{ detail.item.account_uid }} · {{ detail.item.account_name || '未命名' }}</dd>
               </div>
               <div class="meta-row">
                 <dt>页面</dt>
@@ -863,6 +875,7 @@ onMounted(async () => {
       :subject="notify.subject"
       :body="notify.body"
       :sending="notify.sending"
+      :account-linked="notify.accountLinked"
       @submit="sendNotify"
     />
 

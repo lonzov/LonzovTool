@@ -15,6 +15,7 @@ const props = defineProps({
   subject: { type: String, default: '' },
   body: { type: String, default: '' },
   sending: { type: Boolean, default: false },
+  accountLinked: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(['update:show', 'submit'])
@@ -93,6 +94,27 @@ function submitEmail() {
 function submitManual() {
   emit('submit', { channel: 'manual', event: selectedEvent.value || undefined })
 }
+
+function submitInbox() {
+  if (!props.accountLinked) {
+    message.error('该反馈没有关联账号，无法发送站内信')
+    return
+  }
+  if (!form.subject.trim()) {
+    message.error('请填写通知标题')
+    return
+  }
+  if (!form.body.trim()) {
+    message.error('请填写站内信正文')
+    return
+  }
+  emit('submit', {
+    channel: 'inbox',
+    subject: form.subject.trim(),
+    body: form.body.trim(),
+    event: selectedEvent.value || undefined,
+  })
+}
 </script>
 
 <template>
@@ -116,6 +138,9 @@ function submitManual() {
         />
       </label>
       <p v-else-if="templateLabel" class="template-hint">使用模板：{{ templateLabel }}</p>
+      <p v-if="accountLinked" class="account-hint">
+        该反馈关联了登录账号，可只发站内信；正文按 500 字截断。
+      </p>
       <p v-if="contact" class="contact-hint">
         原联系方式：<strong>{{ contact }}</strong>
         <AppButton
@@ -179,6 +204,16 @@ function submitManual() {
             取消
           </AppButton>
           <AppButton
+            v-if="accountLinked"
+            variant="outline"
+            size="sm"
+            :loading="sending"
+            :disabled="sending"
+            @click="submitInbox"
+          >
+            发送站内信
+          </AppButton>
+          <AppButton
             variant="solid"
             size="sm"
             :loading="sending"
@@ -201,7 +236,8 @@ function submitManual() {
 }
 
 .template-hint,
-.contact-hint {
+.contact-hint,
+.account-hint {
   margin: 0;
   color: var(--muted-foreground);
   font-size: 0.8125rem;

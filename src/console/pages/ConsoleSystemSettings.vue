@@ -7,6 +7,7 @@ import {
   Settings24Regular,
 } from '@vicons/fluent'
 import AppButton from '../../components/ui/AppButton.vue'
+import RegistrationSettings from '../components/RegistrationSettings.vue'
 import { consoleFetch } from '../consoleRequest.js'
 import { loadAnalyticsShare, setAnalyticsShareUrl } from '../analyticsShare.js'
 
@@ -484,6 +485,7 @@ onMounted(async () => {
         </div>
       </Transition>
     </section>
+    <RegistrationSettings />
   </div>
 </template>
 
@@ -502,7 +504,7 @@ onMounted(async () => {
   transition: background-color 0.4s ease, border-color 0.4s ease;
 }
 
-.settings-card + .settings-card {
+.settings-container > * + * {
   margin-top: 1rem;
 }
 

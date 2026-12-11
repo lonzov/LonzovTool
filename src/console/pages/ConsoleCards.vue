@@ -18,7 +18,7 @@ import {
 import { createDragSortable } from '../../utils/sortable.js'
 import AppButton from '../../components/ui/AppButton.vue'
 import AppModal from '../../components/ui/AppModal.vue'
-import { submitOnEnter } from '../enterSubmit.js'
+import { submitOnEnter } from '../../utils/enterSubmit.js'
 import ToolCard from '../../components/ToolCard.vue'
 import ToolLogo from '../../components/ToolLogo.vue'
 import ConsolePanel from '../components/ConsolePanel.vue'

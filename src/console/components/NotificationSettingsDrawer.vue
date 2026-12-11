@@ -2,8 +2,6 @@
 import { computed, h, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
-  NDrawer,
-  NDrawerContent,
   NDropdown,
   NIcon,
   NInput,
@@ -18,10 +16,9 @@ import {
   DocumentText20Regular,
 } from '@vicons/fluent'
 import AppButton from '../../components/ui/AppButton.vue'
-import SheetHandle from '../../components/ui/SheetHandle.vue'
+import AppDrawer from '../../components/ui/AppDrawer.vue'
 import ConsoleSpin from './ConsoleSpin.vue'
 import { useIsMobile } from '../../composables/useIsMobile.js'
-import { useMobileSheet } from '../../composables/useMobileSheet.js'
 import { consoleFetch } from '../consoleRequest.js'
 
 const TEMPLATES_URL = '/api/v1/console/notifications/templates'
@@ -38,8 +35,6 @@ const router = useRouter()
 const route = useRoute()
 const message = useMessage()
 const { isMobile } = useIsMobile()
-const { mobile, sheetPlacement, sheetWidth, sheetHeight, sheetHeaderStyle, sheetStyle } =
-  useMobileSheet(isMobile, { width: 760 })
 
 /* 抽屉是页面级浮层：换页后收起，免得它继续盖在新页面上 */
 watch(
@@ -222,23 +217,14 @@ watch(
 </script>
 
 <template>
-  <NDrawer
+  <AppDrawer
     :show="show"
-    :placement="sheetPlacement"
-    :width="sheetWidth"
-    :height="sheetHeight"
-    :style="sheetStyle"
-    :z-index="2100"
+    title="通知设置"
+    :width="760"
     :auto-focus="false"
+    :body-content-style="{ padding: '0' }"
     @update:show="emit('update:show', $event)"
   >
-    <SheetHandle v-if="mobile" :show="show" @close="emit('update:show', false)" />
-    <NDrawerContent
-      title="通知设置"
-      closable
-      :body-content-style="{ padding: '0' }"
-      :header-style="sheetHeaderStyle"
-    >
       <div class="settings-drawer" :class="{ 'settings-drawer--mobile': isMobile }">
         <ConsoleSpin
           v-if="loading && !items.length"
@@ -387,8 +373,7 @@ watch(
         </section>
         </template>
       </div>
-    </NDrawerContent>
-  </NDrawer>
+  </AppDrawer>
 </template>
 
 <style scoped>

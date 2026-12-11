@@ -5,6 +5,7 @@ import {
   ChatHelp24Regular,
   Clock24Regular,
   Clipboard24Regular,
+  DataBarVertical24Regular,
   DataPie24Regular,
   Database24Regular,
   History24Regular,
@@ -13,10 +14,11 @@ import {
   MegaphoneLoud24Regular,
   People24Regular,
   PeopleCommunity24Regular,
-  PersonCircle24Regular,
+  PuzzlePiece24Regular,
   Send24Regular,
   Settings24Regular,
   Speaker224Regular,
+  TicketDiagonal24Regular,
 } from '@vicons/fluent'
 
 /**
@@ -93,6 +95,14 @@ export const CONSOLE_NAV = [
         permission: 'cards.review',
       },
       {
+        key: '/console/plugins',
+        label: '插件市场',
+        icon: PuzzlePiece24Regular,
+        title: '插件市场审核',
+        description: '登录账号提交的插件，通过后才会上架到发现页',
+        permission: 'plugins.review',
+      },
+      {
         key: '/console/feedback',
         label: '反馈处理',
         icon: ChatHelp24Regular,
@@ -126,18 +136,42 @@ export const CONSOLE_NAV = [
     ],
   },
   {
-    key: '/console/account',
-    label: '我的账号',
-    icon: PersonCircle24Regular,
-    title: '我的账号',
-    description: '修改密码与查看登录设备，撤销不再使用的会话',
+    key: 'console-group-users',
+    label: '用户',
+    icon: PeopleCommunity24Regular,
+    children: [
+      {
+        key: '/console/members',
+        label: '访客账号',
+        icon: People24Regular,
+        title: '访客账号',
+        description: '',
+        permission: 'members.manage',
+      },
+      {
+        key: '/console/invites',
+        label: '邀请码',
+        icon: TicketDiagonal24Regular,
+        title: '邀请码',
+        description: '邀请码是注册渠道归因；需要限制注册时把注册模式切到邀请制',
+        permission: 'members.manage',
+      },
+      {
+        key: '/console/stats',
+        label: '运营统计',
+        icon: DataBarVertical24Regular,
+        title: '运营统计',
+        description: '注册与激活、活跃、邀请码渠道与三类内容的趋势，按账号权限分块展示',
+        permissions: ['members.manage', 'cards.review', 'feedback.manage', 'plugins.review'],
+      },
+    ],
   },
   {
     key: SYSTEM_CONSOLE_GROUP,
     label: '系统设置',
     icon: Settings24Regular,
     title: '系统设置',
-    description: '系统维护、账号管理与管理日志',
+    description: '系统维护、账号管理与日志',
     // 系统设置只作为入口，不在主导航展开二级菜单；三个权限点彼此独立，命中任一个
     // 都应看到入口，进入后由 ConsoleSystem 决定落到当前账号可访问的第一页
     permissions: ['system.manage', 'accounts.manage', 'logs.read'],
@@ -172,7 +206,7 @@ export const SYSTEM_CONSOLE_PAGES = [
   },
   {
     key: '/console/system/logs',
-    label: '管理日志',
+    label: '审计日志',
     icon: History24Regular,
     permission: 'logs.read',
   },

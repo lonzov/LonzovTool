@@ -128,6 +128,9 @@ const todoBreakdown = computed(() => {
   if ('feedback_pending' in todoCounts.value) {
     parts.push(`建议反馈 ${todoCounts.value.feedback_pending}`)
   }
+  if ('plugins_pending' in todoCounts.value) {
+    parts.push(`插件审核 ${todoCounts.value.plugins_pending}`)
+  }
   return parts.join(' · ')
 })
 // 读取失败时也留着这张卡：直接隐藏会让人以为"没有待办"，与真的 0 条分不开
@@ -220,6 +223,40 @@ async function loadUptime() {
     uptimeError.value = e?.message || '监控数据读取失败'
   } finally {
     uptimeLoading.value = false
+  }
+}
+
+/* ===== 错误摘要 =====
+   前端错误取自 Umami 错误追踪（服务端代取），接口 5xx 取系统日志；这里只给
+   「值不值得点进去看」的数字，明细与堆栈留在 Umami 的 Errors tab。 */
+const ERROR_WINDOW_HOURS = 24
+const observability = ref(null)
+const observabilityLoading = ref(false)
+const observabilityError = ref('')
+
+const observabilityNote = computed(() => {
+  if (observabilityError.value) return '读取失败，不影响其他面板'
+  if (!observability.value) return ''
+  if (!observability.value.available) return 'Umami 暂不可用，仅接口错误有效'
+  return `近 ${observability.value.window_hours} 小时`
+})
+
+async function loadObservability() {
+  if (!canReadLogs.value) return
+  observabilityLoading.value = true
+  observabilityError.value = ''
+  try {
+    observability.value = await consoleFetch(
+      `/api/v1/console/observability/summary?hours=${ERROR_WINDOW_HOURS}`,
+    )
+  } catch (e) {
+    if (e?.code === 'unauthorized') {
+      router.replace({ path: '/console/login', query: { redirect: '/console' } })
+      return
+    }
+    observabilityError.value = e?.message || '错误摘要读取失败'
+  } finally {
+    observabilityLoading.value = false
   }
 }
 
@@ -400,6 +437,7 @@ onMounted(() => {
   fetchStats()
   loadOverview()
   loadUptime()
+  loadObservability()
   loadAnalyticsShare().catch(() => {})
   if (canReviewSubmissions.value) loadSubmissionPreview()
 
@@ -599,6 +637,94 @@ onBeforeUnmount(() => {
 
     <ConsolePanel
       v-if="canReadLogs"
+      :icon="Alert24Regular"
+      title="错误摘要"
+      description="前端错误来自 Umami，接口错误来自系统日志"
+    >
+      <template #extra>
+        <div class="error-extra">
+          <span v-if="observabilityNote" class="panel-note">{{ observabilityNote }}</span>
+          <AppButton
+            v-if="observabilityError"
+            variant="outline"
+            size="sm"
+            @click="loadObservability"
+          >
+            重试
+          </AppButton>
+          <a
+            v-if="observability?.umami_url"
+            class="icon-link"
+            :href="observability.umami_url"
+            target="_blank"
+            rel="noopener noreferrer"
+            title="打开 Umami"
+            aria-label="打开 Umami"
+          >
+            <NIcon :component="Open24Regular" :size="14" />
+          </a>
+        </div>
+      </template>
+
+      <div v-if="observabilityLoading && !observability" class="error-metrics" aria-hidden="true">
+        <div v-for="index in 4" :key="`error-skeleton-${index}`" class="error-metric">
+          <ConsoleSkeleton width="4.5em" height="1.2em" />
+          <ConsoleSkeleton :width="index % 2 ? '3em' : '4em'" height="1.4em" />
+        </div>
+      </div>
+      <p v-else-if="!observability" class="inline-empty">错误摘要暂不可用</p>
+      <template v-else>
+        <div class="error-metrics">
+          <div class="error-metric">
+            <span class="error-metric-label">前端错误</span>
+            <span class="error-metric-value">
+              {{ observability.available ? formatCount(observability.error_occurrences) : '—' }}
+            </span>
+          </div>
+          <div class="error-metric">
+            <span class="error-metric-label">未解决 issue</span>
+            <span class="error-metric-value">
+              {{ observability.available ? formatCount(observability.error_issues) : '—' }}
+            </span>
+          </div>
+          <div class="error-metric">
+            <span class="error-metric-label">影响会话</span>
+            <span class="error-metric-value">
+              {{ observability.available ? formatCount(observability.error_visits) : '—' }}
+            </span>
+          </div>
+          <div class="error-metric">
+            <span class="error-metric-label">接口 5xx</span>
+            <span class="error-metric-value">{{ formatCount(observability.api_5xx) }}</span>
+          </div>
+        </div>
+
+        <ul v-if="observability.top_issues?.length" class="error-issue-list">
+          <li v-for="issue in observability.top_issues" :key="issue.id" class="error-issue">
+            <span class="error-issue-title" :title="issue.title">{{ issue.title }}</span>
+            <span class="error-issue-meta">
+              {{ issue.occurrences }} 次 · {{ issue.visits }} 会话
+            </span>
+          </li>
+        </ul>
+        <p v-else-if="observability.available" class="inline-empty">
+          窗口内没有未解决的前端错误
+        </p>
+
+        <ul v-if="observability.api_5xx_top?.length" class="error-issue-list">
+          <li v-for="row in observability.api_5xx_top" :key="row.target" class="error-issue">
+            <span class="error-issue-title" :title="row.target">{{ row.target }}</span>
+            <span class="error-issue-meta">{{ row.total }} 次</span>
+          </li>
+        </ul>
+        <p v-if="!observability.available" class="inline-empty">
+          Umami 暂不可用，接口错误仍照常统计
+        </p>
+      </template>
+    </ConsolePanel>
+
+    <ConsolePanel
+      v-if="canReadLogs"
       class="log-panel"
       :class="{ 'log-panel--full': fullscreen }"
       :icon="History24Regular"
@@ -764,9 +890,12 @@ onBeforeUnmount(() => {
 
 .todo-card-hint {
   margin-top: 4px;
+  overflow: hidden;
   font-size: 0.75rem;
   color: var(--subtle-foreground);
   line-height: 1.45;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   transition: color 0.4s ease;
 }
 
@@ -872,6 +1001,89 @@ onBeforeUnmount(() => {
 .traffic-delta--flat {
   color: var(--subtle-foreground);
   background: color-mix(in srgb, var(--muted-foreground) 12%, transparent);
+}
+
+/* ===== 错误摘要 ===== */
+.error-extra {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.error-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px;
+}
+
+.error-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--muted);
+  transition: background-color 0.4s ease;
+}
+
+.error-metric-label {
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.error-metric-value {
+  font-size: 1.15rem;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+  transition: color 0.4s ease;
+}
+
+.error-issue-list {
+  display: flex;
+  flex-direction: column;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.error-issue {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  position: relative;
+  padding: 8px 0;
+  font-size: 0.82rem;
+}
+
+.error-issue + .error-issue::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--border);
+  transition: background-color 0.4s ease;
+}
+
+.error-issue-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--foreground);
+}
+
+.error-issue-meta {
+  flex: none;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
 }
 
 /* ===== 数据表 ===== */

@@ -70,7 +70,7 @@ const sections = computed(() => [
     ? [
         {
           key: '/console/system/logs',
-          label: '管理日志',
+          label: '审计日志',
           icon: History24Regular,
         },
       ]
@@ -80,8 +80,7 @@ const sections = computed(() => [
 const selectedKey = computed(() => {
   const current = sections.value.find(
     (item) =>
-      item.key !== '/console' &&
-      (route.path === item.key || route.path.startsWith(`${item.key}/`)),
+      item.key !== '/console' && (route.path === item.key || route.path.startsWith(`${item.key}/`)),
   )
   return current?.key || null
 })

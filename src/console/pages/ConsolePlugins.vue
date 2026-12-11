@@ -1,0 +1,1981 @@
+<script setup>
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { NCascader, NCollapseTransition, NCode, NDrawer, NDrawerContent, NIcon, NInput, NPagination, NProgress, NSkeleton, NTooltip, useMessage } from 'naive-ui'
+import {
+  ArrowClockwise24Regular, ArrowUndo24Regular, CheckmarkCircle24Regular, ChevronDown24Regular,
+  ChevronUp24Regular, DismissCircle24Regular, Filter24Regular, LockClosed24Regular,
+  PuzzlePiece24Regular,
+} from '@vicons/fluent'
+import AppButton from '../../components/ui/AppButton.vue'
+import SheetHandle from '../../components/ui/SheetHandle.vue'
+import CapabilityBanModal from '../components/CapabilityBanModal.vue'
+import ConsolePanel from '../components/ConsolePanel.vue'
+import { avatarDataUri } from '../../account/avatar.js'
+import { confirmDialog } from '../../composables/useConfirm.js'
+import { useIsMobile } from '../../composables/useIsMobile.js'
+import { useMobileSheet } from '../../composables/useMobileSheet.js'
+import { consoleFetch } from '../consoleRequest.js'
+import { usePermissions } from '../usePermissions.js'
+import { useSensitiveTrust } from '../useSensitiveTrust.js'
+import { PLUGIN_LICENSE_MAP } from '../../utils/pluginRuntime.js'
+
+const message = useMessage()
+const { ensureTrust } = useSensitiveTrust()
+const { isMobile } = useIsMobile()
+const { can } = usePermissions()
+const { mobile, sheetPlacement, sheetWidth, sheetHeight, sheetHeaderStyle, sheetStyle } =
+  useMobileSheet(isMobile, {
+    width: 680,
+    desktopStyle: {
+      background: 'var(--background)',
+      borderLeft: '1px solid var(--border)',
+      boxShadow: 'var(--shadow-drawer)',
+    },
+  })
+
+const FILTERS = [
+  { label: '待审核', value: 'pending' },
+  { label: '已上架', value: 'approved' },
+  { label: '已拒绝', value: 'rejected' },
+  { label: '已替代', value: 'superseded' },
+  { label: '全部', value: '' },
+]
+
+const STATUS_LABEL = {
+  pending: { text: '待审核', tone: 'warning' },
+  approved: { text: '已上架', tone: 'success' },
+  rejected: { text: '已拒绝', tone: 'destructive' },
+  superseded: { text: '已替代', tone: 'muted' },
+}
+
+const PAGE_SIZE = 12
+
+const filter = ref('pending')
+const items = ref([])
+const total = ref(0)
+const page = ref(1)
+const loading = ref(false)
+const errorText = ref('')
+
+const query = ref('')
+const category = ref('')
+const tag = ref('')
+const categories = ref([])
+const tags = ref([])
+let searchTimer = null
+let requestVersion = 0
+
+const hasActiveFilter = computed(() => Boolean(category.value || tag.value))
+const filterValue = computed(() => {
+  const values = []
+  if (category.value) values.push(`category:${category.value}`)
+  if (tag.value) values.push(`tag:${tag.value}`)
+  return values
+})
+const filterOptions = computed(() => [
+  {
+    label: '分类',
+    value: 'group-category',
+    children: [
+      { label: '全部分类', value: 'category:__all__' },
+      ...categories.value.map(value => ({ label: value, value: `category:${value}` })),
+    ],
+  },
+  {
+    label: '标签',
+    value: 'group-tag',
+    children: [
+      { label: '全部标签', value: 'tag:__all__' },
+      ...tags.value.map(value => ({ label: value, value: `tag:${value}` })),
+    ],
+  },
+])
+
+const searching = computed(() => Boolean(query.value.trim()))
+const emptyTitle = computed(() => {
+  if (searching.value || hasActiveFilter.value) return '没有符合条件的插件'
+  return filter.value === 'pending' ? '没有待审核的插件提交' : '没有符合状态的提交'
+})
+const emptyDesc = computed(() => (
+  searching.value || hasActiveFilter.value
+    ? '换个关键词或筛选条件再试。'
+    : '新的提交会出现在这里，审核通过后才会上架。'
+))
+
+const avatars = computed(() => new Map(items.value.map(item => [item.id, avatarDataUri(item.owner_uid, 28)])))
+
+const drawerOpen = ref(false)
+const detail = ref(null)
+const detailLoading = ref(false)
+const note = ref('')
+const acting = ref(false)
+
+const banOpen = ref(false)
+const banTarget = ref({ uid: 0, label: '' })
+const canBanSubmitter = computed(() => (
+  can('members.manage') && Number(detail.value?.owner_uid) > 0 && !detail.value?.is_own
+))
+
+const analysis = ref(null)
+const analysisJob = ref(null)
+const analysisConfigured = ref(false)
+const analysisLoading = ref(false)
+const analysisRunning = ref(false)
+const analysisError = ref('')
+const analysisExpanded = ref(false)
+let analysisPollTimer = null
+
+const QUESTION_LABELS = {
+  risk_level: '整体风险',
+  has_network: '网络 / 远程加载',
+  obfuscated: '混淆 / 隐藏行为',
+  matches_description: '与描述一致',
+  logic_risk: '逻辑风险',
+  needs_manual: '需人工复核',
+  category: '分类判断',
+}
+
+/** 每个问题的“坏方向”：值越大越需要注意；与描述一致则相反 */
+const NEGATIVE_QUESTIONS = new Set(['has_network', 'obfuscated', 'logic_risk', 'needs_manual'])
+
+/** 风险等级用短标签展示，模型返回的完整标准放在 title 里，避免长句挤满一行 */
+const RISK_SHORT_LABELS = ['无明显风险', '低风险', '中风险', '高风险']
+const CATEGORY_LABELS = {
+  generator: '生成内容',
+  animation: '动画 / 逐帧',
+  text: '文本 / 颜色',
+  tool: '工具',
+  other: '其他',
+}
+
+const analysisAnswers = computed(() => analysis.value?.result || {})
+const analysisBusy = computed(() => ['queued', 'running'].includes(analysisJob.value?.status))
+
+const answersComplete = computed(() => {
+  const answers = analysisAnswers.value
+  return (
+    typeof answers.risk_level?.score === 'number' &&
+    typeof answers.has_network?.noul === 'number' &&
+    typeof answers.obfuscated?.noul === 'number' &&
+    typeof answers.matches_description?.noul === 'number' &&
+    typeof answers.logic_risk?.noul === 'number' &&
+    typeof answers.needs_manual?.noul === 'number' &&
+    Boolean(answers.category?.choice)
+  )
+})
+
+const staticHits = computed(() => {
+  const hits = analysisAnswers.value._meta?.static_facts?.pattern_hits
+  if (!hits || typeof hits !== 'object') return []
+  return Object.entries(hits)
+    .filter(([, count]) => Number(count) > 0)
+    .map(([key, count]) => `${key}×${count}`)
+})
+
+const suggestion = computed(() => {
+  if (!analysis.value || analysis.value.status !== 'ok') return null
+  if (analysisBusy.value) {
+    return { tone: 'warning', text: '分析任务进行中，请等待结果' }
+  }
+  if (analysis.value.stale) {
+    return { tone: 'warning', text: '报告已过期，请重新分析后再判断' }
+  }
+  if (!answersComplete.value) {
+    return { tone: 'warning', text: '报告不完整，建议人工逐行复核' }
+  }
+  if (sourceTruncated.value) {
+    return { tone: 'warning', text: '源码被截断，结论只覆盖前 40K 字符' }
+  }
+  if (staticHits.value.length) {
+    return { tone: 'warning', text: '静态检查有命中项，建议人工核对' }
+  }
+  const answers = analysisAnswers.value
+  const risk = answers.risk_level.score
+  const manual = answers.needs_manual.noul
+  const network = answers.has_network.noul
+  const obfuscated = answers.obfuscated.noul
+  const logic = answers.logic_risk.noul
+  const matches = answers.matches_description.noul
+  if (risk >= 2 || manual >= 0.5 || network >= 0.5 || obfuscated >= 0.5 || matches < 0.5) {
+    return { tone: 'danger', text: '建议逐行复核后再决定' }
+  }
+  if (risk >= 0.6 || manual >= 0.2 || network >= 0.2 || obfuscated >= 0.2 || logic >= 0.3 || matches < 0.8) {
+    return { tone: 'warning', text: '存在不确定项，建议人工核对' }
+  }
+  return { tone: 'success', text: '未见明显风险信号，仍需人工确认关键项' }
+})
+
+const analysisMeta = computed(() => {
+  if (!analysis.value) return ''
+  const parts = [analysis.value.model, `问题集 ${analysis.value.questions_version}`]
+  const tokens = analysis.value.usage?.input_tokens
+  if (tokens) parts.push(`输入 ${tokens} tokens`)
+  if (analysis.value.latency_ms) parts.push(`${analysis.value.latency_ms} ms`)
+  parts.push(formatTime(analysis.value.updated_at))
+  return parts.filter(Boolean).join(' · ')
+})
+
+const sourceTruncated = computed(() => Boolean(analysisAnswers.value._meta?.source_truncated))
+
+const RING_QUESTIONS = [
+  { key: 'has_network', label: '网络' },
+  { key: 'obfuscated', label: '混淆' },
+  { key: 'matches_description', label: '描述一致' },
+  { key: 'logic_risk', label: '逻辑风险' },
+]
+
+function noulTone(key, value) {
+  if (NEGATIVE_QUESTIONS.has(key)) {
+    return value >= 0.5 ? 'var(--destructive)' : value >= 0.3 ? 'var(--warning)' : 'var(--success)'
+  }
+  return value >= 0.5 ? 'var(--success)' : value >= 0.3 ? 'var(--warning)' : 'var(--destructive)'
+}
+
+const riskRow = computed(() => {
+  const risk = analysisAnswers.value.risk_level
+  if (!risk || typeof risk.score !== 'number') return null
+  const legend = risk.legend || {}
+  const levels = Object.keys(legend)
+    .sort((left, right) => Number(left) - Number(right))
+    .map((key) => ({
+      key,
+      label: legend[key],
+      probability: risk.probabilities?.[key] ?? 0,
+    }))
+  const selected = levels.find((item) => Number(item.key) === Math.round(risk.score))
+  return {
+    value: RISK_SHORT_LABELS[Math.round(risk.score)] || selected?.label || `评分 ${risk.score.toFixed(2)}`,
+    title: selected?.label || '',
+    // 概率为 0% 的档位不渲染，避免出现点不到、也说明不了问题的空段
+    segments: levels
+      .filter((item) => Math.round(item.probability * 100) > 0)
+      .map((item) => ({
+        key: item.key,
+        label: item.label,
+        percent: Math.round(item.probability * 100),
+        probability: item.probability,
+        color: ['var(--success)', 'var(--warning)', 'var(--destructive)', 'var(--destructive)'][Number(item.key)] || 'var(--muted-foreground)',
+      })),
+  }
+})
+
+const ringRows = computed(() =>
+  RING_QUESTIONS.flatMap(({ key, label }) => {
+    const answer = analysisAnswers.value[key]
+    if (!answer || typeof answer.noul !== 'number') return []
+    return [{
+      key,
+      label,
+      percent: Math.round(answer.noul * 100),
+      color: noulTone(key, answer.noul),
+    }]
+  }),
+)
+
+const manualRow = computed(() => {
+  const answer = analysisAnswers.value.needs_manual
+  if (!answer || typeof answer.noul !== 'number') return null
+  return {
+    percent: Math.round(answer.noul * 100),
+    color: noulTone('needs_manual', answer.noul),
+  }
+})
+
+const categoryRow = computed(() => {
+  const category = analysisAnswers.value.category
+  if (!category || !category.choice) return null
+  const percent = Math.round((category.probabilities?.[category.choice] ?? 0) * 100)
+  return {
+    value: `${CATEGORY_LABELS[category.choice] || category.choice} · ${percent}%`,
+    choice: category.choice,
+  }
+})
+
+const categorySegments = computed(() => {
+  const category = analysisAnswers.value.category
+  const probabilities = category?.probabilities
+  if (!probabilities) return []
+  return Object.entries(probabilities)
+    .map(([key, probability]) => ({
+      key,
+      label: CATEGORY_LABELS[key] || key,
+      percent: Math.round(probability * 100),
+      probability,
+      chosen: key === category.choice,
+    }))
+    // 0% 的分类不占位，避免多段条里出现一串点不到的灰点
+    .filter((segment) => segment.percent > 0)
+    .sort((left, right) => right.probability - left.probability)
+})
+
+/** 源码高亮按需加载：highlight.js 不进主包，控制台其余页面也用不到 */
+const hljs = shallowRef(null)
+
+async function loadHljs() {
+  if (hljs.value) return
+  try {
+    const [core, javascript, json] = await Promise.all([
+      import('highlight.js/lib/core'),
+      import('highlight.js/lib/languages/javascript'),
+      import('highlight.js/lib/languages/json'),
+    ])
+    core.default.registerLanguage('javascript', javascript.default)
+    core.default.registerLanguage('json', json.default)
+    hljs.value = core.default
+  } catch {
+    // 高亮加载失败不影响审核：Code 组件会退化为纯文本展示
+  }
+}
+
+function formatTime(ts) {
+  if (!ts) return ''
+  return new Date(ts * 1000).toLocaleString('zh-CN', { hour12: false })
+}
+
+function formatBytes(bytes) {
+  const value = Number(bytes) || 0
+  if (!value) return '0 B'
+  return value < 1024 * 1024
+    ? `${Math.max(1, Math.round(value / 1024))} KB`
+    : `${(value / 1024 / 1024).toFixed(1)} MB`
+}
+
+async function load({ clear = false } = {}) {
+  const version = ++requestVersion
+  loading.value = true
+  errorText.value = ''
+  if (clear) items.value = []
+  const params = new URLSearchParams({ page: String(page.value), limit: String(PAGE_SIZE) })
+  if (filter.value) params.set('status', filter.value)
+  if (query.value.trim()) params.set('q', query.value.trim())
+  if (category.value) params.set('category', category.value)
+  if (tag.value) params.set('tag', tag.value)
+  try {
+    const payload = await consoleFetch(`/api/v1/console/plugins?${params}`)
+    if (version !== requestVersion) return
+    items.value = Array.isArray(payload?.items) ? payload.items : []
+    total.value = Number(payload?.total) || 0
+    const returnedPage = Number(payload?.page)
+    if (Number.isFinite(returnedPage) && returnedPage > 0) page.value = returnedPage
+    if (Array.isArray(payload?.categories)) categories.value = payload.categories
+    if (Array.isArray(payload?.tags)) tags.value = payload.tags
+  } catch (error) {
+    if (version !== requestVersion) return
+    errorText.value = error?.message || '加载失败，请稍后重试'
+  } finally {
+    if (version === requestVersion) loading.value = false
+  }
+}
+
+/** 搜索防抖：输入期间立即切回第 1 页并显示骨架，旧请求的结果由版本号丢弃 */
+function onSearchInput() {
+  clearTimeout(searchTimer)
+  requestVersion += 1
+  page.value = 1
+  items.value = []
+  loading.value = true
+  searchTimer = setTimeout(() => load(), 300)
+}
+
+function resetToFirstPage() {
+  clearTimeout(searchTimer)
+  requestVersion += 1
+  page.value = 1
+  items.value = []
+  load()
+}
+
+function setFilter(value) {
+  if (filter.value === value) return
+  filter.value = value
+  resetToFirstPage()
+}
+
+function onFilterSelect(value) {
+  const values = Array.isArray(value) ? value.map(String) : []
+  const categoryAll = values.includes('category:__all__')
+  const tagAll = values.includes('tag:__all__')
+  const nextCategory = categoryAll
+    ? ''
+    : [...values].reverse().find(item => item.startsWith('category:'))?.slice('category:'.length) || ''
+  const nextTag = tagAll
+    ? ''
+    : [...values].reverse().find(item => item.startsWith('tag:'))?.slice('tag:'.length) || ''
+  if (nextCategory === category.value && nextTag === tag.value) return
+  category.value = nextCategory
+  tag.value = nextTag
+  resetToFirstPage()
+}
+
+function onPageChange(nextPage) {
+  if (nextPage === page.value) return
+  page.value = nextPage
+  items.value = []
+  load()
+}
+
+function statusText(item) {
+  return STATUS_LABEL[item.status]?.text || item.status
+}
+
+function statusTone(item) {
+  return STATUS_LABEL[item.status]?.tone || 'muted'
+}
+
+function pluginTags(item) {
+  const values = Array.isArray(item.tags) ? item.tags.slice(0, 4) : []
+  return values.filter(value => value && value !== item.category)
+}
+
+function licenseLabel(item) {
+  return PLUGIN_LICENSE_MAP[item.license]?.label || ''
+}
+
+/** 列表里只留到分钟，完整时间放在 title 里 */
+function formatShortTime(ts) {
+  if (!ts) return ''
+  const date = new Date(ts * 1000)
+  if (Number.isNaN(date.getTime())) return ''
+  const pad = value => String(value).padStart(2, '0')
+  return `${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+function openBanModal() {
+  const ownerUid = Number(detail.value?.owner_uid) || 0
+  if (!ownerUid) return
+  banTarget.value = { uid: ownerUid, label: detail.value?.account || '' }
+  banOpen.value = true
+}
+
+function onDrawerShow(show) {
+  drawerOpen.value = show
+  if (!show) {
+    stopAnalysisPoll()
+    analysisRunning.value = false
+  }
+}
+
+async function openItem(item) {
+  drawerOpen.value = true
+  detail.value = item
+  note.value = item.review_note || ''
+  detailLoading.value = true
+  stopAnalysisPoll()
+  analysis.value = null
+  analysisJob.value = null
+  analysisRunning.value = false
+  analysisError.value = ''
+  analysisExpanded.value = false
+  loadHljs()
+  loadAnalysis(item.id)
+  try {
+    detail.value = await consoleFetch(`/api/v1/console/plugins/${item.id}`)
+    note.value = detail.value.review_note || ''
+  } catch (error) {
+    errorText.value = error?.message || '读取详情失败'
+  } finally {
+    detailLoading.value = false
+  }
+}
+
+function stopAnalysisPoll() {
+  if (analysisPollTimer) {
+    clearTimeout(analysisPollTimer)
+    analysisPollTimer = null
+  }
+}
+
+function applyAnalysisPayload(payload) {
+  analysisConfigured.value = Boolean(payload?.configured)
+  analysis.value = payload?.analysis || null
+  analysisJob.value = payload?.job || null
+}
+
+function scheduleAnalysisPoll(id) {
+  if (analysisPollTimer || !analysisBusy.value) return
+  analysisPollTimer = setTimeout(() => {
+    analysisPollTimer = null
+    pollAnalysis(id)
+  }, 2000)
+}
+
+async function pollAnalysis(id) {
+  if (!drawerOpen.value || detail.value?.id !== id) return
+  try {
+    const payload = await consoleFetch(`/api/v1/console/plugins/${id}/analysis`)
+    applyAnalysisPayload(payload)
+    if (analysisBusy.value) {
+      scheduleAnalysisPoll(id)
+      return
+    }
+    analysisRunning.value = false
+    const job = analysisJob.value
+    if (job?.status === 'success') {
+      message.success('辅助审查已完成')
+    } else if (job?.status === 'failed') {
+      analysisError.value = job.error || '辅助审查失败，请稍后重试'
+      message.error(analysisError.value)
+    }
+  } catch (error) {
+    analysisRunning.value = false
+    analysisError.value = error?.message || '读取辅助审查状态失败'
+  }
+}
+
+async function loadAnalysis(id) {
+  analysisLoading.value = true
+  try {
+    const payload = await consoleFetch(`/api/v1/console/plugins/${id}/analysis`)
+    applyAnalysisPayload(payload)
+    if (analysisJob.value?.status === 'failed') {
+      analysisError.value = analysisJob.value.error || '辅助审查失败，请稍后重试'
+    }
+    if (analysisBusy.value) {
+      analysisRunning.value = true
+      scheduleAnalysisPoll(id)
+    }
+  } catch (error) {
+    analysisError.value = error?.message || '读取辅助审查失败'
+  } finally {
+    analysisLoading.value = false
+  }
+}
+
+async function runAnalysis() {
+  if (!detail.value || analysisRunning.value) return
+  analysisRunning.value = true
+  analysisError.value = ''
+  try {
+    const payload = await consoleFetch(`/api/v1/console/plugins/${detail.value.id}/analysis`, {
+      method: 'POST',
+      body: JSON.stringify({ force: false }),
+    })
+    applyAnalysisPayload(payload)
+    if (analysisBusy.value) {
+      scheduleAnalysisPoll(detail.value.id)
+    } else {
+      analysisRunning.value = false
+      message.success('辅助审查已完成')
+    }
+  } catch (error) {
+    analysisRunning.value = false
+    analysisError.value = error?.message || '辅助审查失败，请稍后重试'
+  }
+}
+
+async function review(item, status) {
+  if (status === 'rejected' && !note.value.trim()) {
+    message.warning('拒绝时请填写原因，提交者会看到这段说明')
+    return
+  }
+  if (status === 'approved' || status === 'rejected') {
+    const confirmed = await confirmDialog({
+      title: status === 'approved' ? '通过并上架' : '拒绝插件',
+      message: status === 'approved'
+        ? `确认通过「${item.name}」v${item.version} 并上架？`
+        : `确认拒绝「${item.name}」v${item.version}？`,
+      confirmText: status === 'approved' ? '通过并上架' : '拒绝',
+      danger: status === 'rejected',
+    })
+    if (!confirmed) return
+  }
+  if (!(await ensureTrust())) return
+  acting.value = true
+  try {
+    const updated = await consoleFetch(`/api/v1/console/plugins/${item.id}/review`, {
+      method: 'POST',
+      body: JSON.stringify({
+        status,
+        note: note.value.trim(),
+        expected_sha256: detail.value?.state_sha256 || '',
+      }),
+    })
+    detail.value = updated
+    message.success(
+      status === 'approved' ? '已通过并上架' : status === 'rejected' ? '已拒绝' : '已撤回为待审核',
+    )
+    // 审核后条目可能不再属于当前状态页签，本页因此变空时回退一页
+    const leavesFilter = Boolean(filter.value) && filter.value !== updated?.status
+    if (leavesFilter && items.value.length <= 1 && page.value > 1) page.value -= 1
+    await load({ clear: leavesFilter })
+  } catch (error) {
+    message.error(error?.message || '审核失败，请稍后重试')
+  } finally {
+    acting.value = false
+  }
+}
+
+async function removeItem(item) {
+  const confirmed = await confirmDialog({
+    title: '删除插件提交',
+    message: `删除「${item.name}」的提交记录？源码、图标等全部数据会一并删除，服务器上不会留下文件；已上架的版本会从市场下架。`,
+    confirmText: '删除',
+    danger: true,
+  })
+  if (!confirmed) return
+  if (!(await ensureTrust())) return
+  acting.value = true
+  try {
+    await consoleFetch(`/api/v1/console/plugins/${item.id}`, { method: 'DELETE' })
+    drawerOpen.value = false
+    detail.value = null
+    message.success('已删除')
+    // 删掉的是本页最后一条时回退一页，避免停在一个已空的页码上
+    if (items.value.length <= 1 && page.value > 1) page.value -= 1
+    await load({ clear: true })
+  } catch (error) {
+    message.error(error?.message || '删除失败，请稍后重试')
+  } finally {
+    acting.value = false
+  }
+}
+
+onMounted(() => {
+  load()
+  loadHljs()
+})
+
+onBeforeUnmount(() => {
+  clearTimeout(searchTimer)
+  stopAnalysisPoll()
+})
+</script>
+
+<template>
+  <div class="console-plugins">
+    <div class="plugins-toolbar">
+      <div class="tab-group" role="tablist">
+        <button
+          v-for="option in FILTERS"
+          :key="option.value"
+          class="tab-btn"
+          :class="{ 'tab-btn--on': filter === option.value }"
+          type="button"
+          role="tab"
+          :aria-selected="filter === option.value"
+          @click="setFilter(option.value)"
+        >
+          {{ option.label }}
+        </button>
+      </div>
+      <div class="toolbar-actions">
+        <div class="plugin-search">
+          <NInput
+            v-model:value="query"
+            size="small"
+            clearable
+            placeholder="搜索插件名称、简介或作者"
+            aria-label="搜索插件"
+            @update:value="onSearchInput"
+          />
+        </div>
+        <div class="plugin-filter-control">
+          <AppButton
+            class="plugin-filter-button"
+            :class="{ 'plugin-filter-button--active': hasActiveFilter }"
+            variant="outline"
+            size="sm"
+            icon-only
+            :icon="Filter24Regular"
+            label="筛选插件"
+            aria-hidden="true"
+            tabindex="-1"
+          />
+          <NCascader
+            class="plugin-filter-cascader"
+            :value="filterValue"
+            :options="filterOptions"
+            :menu-props="{ class: 'console-plugin-filter-menu' }"
+            placement="bottom-end"
+            multiple
+            check-strategy="child"
+            size="small"
+            aria-label="筛选插件"
+            @update:value="onFilterSelect"
+          />
+        </div>
+        <AppButton
+          variant="outline"
+          size="sm"
+          icon-only
+          label="刷新"
+          :icon="ArrowClockwise24Regular"
+          :disabled="loading"
+          @click="load()"
+        />
+      </div>
+    </div>
+
+    <p v-if="errorText" class="inline-hint inline-hint--error" role="alert">{{ errorText }}</p>
+
+    <ConsolePanel
+      :icon="PuzzlePiece24Regular"
+      :title="loading && !items.length ? '插件提交' : `插件提交（${total}）`"
+      description="审核通过后才会上架到插件市场的发现页；通过新版本会替代同 id 的旧版本"
+    >
+      <div v-if="loading" class="plugin-grid" aria-busy="true" aria-label="正在加载插件">
+        <article v-for="n in PAGE_SIZE" :key="n" class="plugin-card plugin-card--skeleton" aria-hidden="true">
+          <div class="plugin-card-head">
+            <NSkeleton width="34px" height="34px" :style="{ borderRadius: 'var(--radius-md)' }" />
+            <div class="plugin-ident">
+              <NSkeleton text width="58%" />
+              <NSkeleton text width="84%" />
+            </div>
+          </div>
+          <div class="plugin-skeleton-desc">
+            <NSkeleton text width="92%" />
+          </div>
+          <div class="plugin-skeleton-tags">
+            <NSkeleton text width="52px" />
+            <NSkeleton text width="42px" />
+            <NSkeleton text width="48px" />
+          </div>
+        </article>
+      </div>
+
+      <div v-else-if="!items.length && !errorText" class="plugin-empty">
+        <span class="plugin-empty-icon">
+          <NIcon :component="PuzzlePiece24Regular" :size="22" />
+        </span>
+        <p class="plugin-empty-title">{{ emptyTitle }}</p>
+        <p class="plugin-empty-desc">{{ emptyDesc }}</p>
+        <AppButton v-if="filter" variant="outline" size="sm" @click="setFilter('')">
+          查看全部状态
+        </AppButton>
+      </div>
+
+      <template v-else>
+        <div class="plugin-grid">
+          <article
+            v-for="item in items"
+            :key="item.id"
+            class="plugin-card"
+            role="button"
+            tabindex="0"
+            :aria-label="`${item.name} v${item.version}，${statusText(item)}`"
+            @click="openItem(item)"
+            @keydown.enter.prevent="openItem(item)"
+          >
+            <div class="plugin-card-head">
+              <span class="plugin-icon">
+                <img v-if="item.icon" :src="item.icon" alt="" />
+                <NIcon v-else :component="PuzzlePiece24Regular" :size="18" />
+              </span>
+
+              <div class="plugin-ident">
+                <div class="plugin-title-line">
+                  <span class="plugin-name" :title="item.name">{{ item.name }}</span>
+                  <span class="status-pill" :class="`status-pill--${statusTone(item)}`">
+                    {{ statusText(item) }}
+                  </span>
+                </div>
+                <span class="plugin-meta">
+                  <img
+                    v-if="avatars.get(item.id)"
+                    class="plugin-author-avatar"
+                    :src="avatars.get(item.id)"
+                    alt=""
+                    width="14"
+                    height="14"
+                  />
+                  <span class="plugin-meta-item plugin-author" :title="item.account || '未知账号'">
+                    {{ item.account || '未知账号' }}
+                  </span>
+                  <span class="plugin-meta-dot" aria-hidden="true">·</span>
+                  <span class="plugin-meta-item">v{{ item.version }}</span>
+                  <span class="plugin-meta-dot" aria-hidden="true">·</span>
+                  <span class="plugin-meta-item">{{ formatBytes(item.source_bytes) }}</span>
+                  <span class="plugin-meta-dot plugin-meta-time" aria-hidden="true">·</span>
+                  <span class="plugin-meta-item plugin-meta-time" :title="formatTime(item.created_at)">
+                    {{ formatShortTime(item.created_at) }}
+                  </span>
+                </span>
+              </div>
+            </div>
+
+            <p class="plugin-desc">{{ item.summary || '这个插件没有填写简介。' }}</p>
+
+            <div class="plugin-tags">
+              <span class="plugin-tag">{{ item.category || '未分类' }}</span>
+              <span v-for="tagValue in pluginTags(item)" :key="tagValue" class="plugin-tag">{{ tagValue }}</span>
+              <span v-if="licenseLabel(item)" class="plugin-tag">{{ licenseLabel(item) }}</span>
+            </div>
+          </article>
+        </div>
+
+        <NPagination
+          v-if="total > PAGE_SIZE"
+          class="plugin-pagination"
+          :page="page"
+          :page-size="PAGE_SIZE"
+          :item-count="total"
+          :page-slot="5"
+          size="small"
+          @update:page="onPageChange"
+        />
+      </template>
+    </ConsolePanel>
+
+    <NDrawer
+      v-model:show="drawerOpen"
+      :placement="sheetPlacement"
+      :width="sheetWidth"
+      :height="sheetHeight"
+      :z-index="2100"
+      :style="sheetStyle"
+      @update:show="onDrawerShow"
+    >
+      <SheetHandle v-if="mobile" :show="drawerOpen" @close="drawerOpen = false" />
+      <NDrawerContent
+        v-if="detail"
+        :native-scrollbar="false"
+        closable
+        title="插件详情"
+        :body-content-style="{ padding: '0' }"
+        :header-style="sheetHeaderStyle"
+      >
+        <div class="detail-body">
+          <div class="detail-head">
+            <img v-if="detail.icon" class="detail-icon" :src="detail.icon" :alt="detail.name" />
+            <span v-else class="detail-icon detail-icon--empty">
+              <NIcon :component="PuzzlePiece24Regular" :size="20" />
+            </span>
+            <div class="detail-ident">
+              <span class="detail-title">{{ detail.name }}</span>
+              <span class="detail-subline">
+                {{ detail.plugin_key || detail.plugin_id }} · v{{ detail.version }}
+              </span>
+            </div>
+            <span
+              class="status-pill"
+              :class="`status-pill--${STATUS_LABEL[detail.status]?.tone || 'muted'}`"
+            >
+              {{ STATUS_LABEL[detail.status]?.text || detail.status }}
+            </span>
+          </div>
+
+          <dl class="detail-meta">
+            <div>
+              <dt>提交账号</dt>
+              <dd>{{ detail.account || '未知' }}</dd>
+            </div>
+            <div>
+              <dt>提交时间</dt>
+              <dd>{{ formatTime(detail.created_at) }}</dd>
+            </div>
+            <div>
+              <dt>来源 IP</dt>
+              <dd>{{ detail.source_ip || '—' }}</dd>
+            </div>
+            <div>
+              <dt>分类</dt>
+              <dd>{{ detail.category || '—' }}</dd>
+            </div>
+            <div>
+              <dt>开源声明</dt>
+              <dd>{{ PLUGIN_LICENSE_MAP[detail.license]?.label || '未声明' }}</dd>
+            </div>
+            <div>
+              <dt>源码体积</dt>
+              <dd>{{ formatBytes(detail.source_bytes) }}</dd>
+            </div>
+            <div>
+              <dt>源码哈希</dt>
+              <dd class="detail-hash">{{ detail.source_sha256 }}</dd>
+            </div>
+            <div>
+              <dt>内容哈希</dt>
+              <dd class="detail-hash">{{ detail.state_sha256 }}</dd>
+            </div>
+            <div>
+              <dt>审核时间</dt>
+              <dd>{{ formatTime(detail.reviewed_at) || '—' }}</dd>
+            </div>
+          </dl>
+
+          <section class="detail-section">
+            <h3 class="detail-section-title">简介</h3>
+            <p class="detail-text">{{ detail.summary || '—' }}</p>
+          </section>
+
+          <section v-if="detail.description" class="detail-section">
+            <h3 class="detail-section-title">详细说明</h3>
+            <p class="detail-text">{{ detail.description }}</p>
+          </section>
+
+          <section v-if="detail.changelog" class="detail-section">
+            <h3 class="detail-section-title">更新日志</h3>
+            <pre class="detail-text detail-changelog">{{ detail.changelog }}</pre>
+          </section>
+
+          <section v-if="detail.manifest" class="detail-section">
+            <h3 class="detail-section-title">清单</h3>
+            <div class="detail-code">
+              <div class="detail-code-scroll">
+                <NCode
+                  v-if="hljs && !detailLoading"
+                  :hljs="hljs"
+                  :code="JSON.stringify(detail.manifest, null, 2)"
+                  language="json"
+                  word-wrap
+                />
+                <pre v-else class="detail-code-plain">{{ JSON.stringify(detail.manifest, null, 2) }}</pre>
+              </div>
+            </div>
+          </section>
+
+          <section class="detail-section">
+            <h3 class="detail-section-title">入口源码</h3>
+            <div class="detail-code">
+              <div class="detail-code-scroll">
+                <NCode
+                  v-if="hljs && !detailLoading"
+                  :hljs="hljs"
+                  :code="detail.source || ''"
+                  language="javascript"
+                  word-wrap
+                />
+                <pre v-else-if="!detailLoading" class="detail-code-plain">{{ detail.source || '' }}</pre>
+                <p v-else class="detail-text">读取中…</p>
+              </div>
+            </div>
+          </section>
+
+          <section class="detail-section analysis-section">
+            <div class="analysis-head">
+              <h3 class="detail-section-title">辅助审查</h3>
+              <AppButton
+                v-if="analysisConfigured"
+                variant="outline"
+                size="sm"
+                :loading="analysisRunning"
+                :disabled="analysisBusy"
+                @click="runAnalysis"
+              >
+                {{ analysisBusy ? (analysisJob?.status === 'queued' ? '排队中…' : '分析中…') : (analysis ? '重新分析' : '运行分析') }}
+              </AppButton>
+            </div>
+
+            <p v-if="analysisError" class="inline-hint inline-hint--error">{{ analysisError }}</p>
+            <p v-if="analysisBusy" class="analysis-meta">
+              {{ analysisJob?.status === 'queued' ? '分析任务排队中，结果会自动更新…' : '正在调用模型分析，结果会自动更新…' }}
+            </p>
+
+            <template v-if="analysis">
+              <div
+                v-if="suggestion"
+                class="analysis-verdict"
+                :class="`analysis-verdict--${suggestion.tone}`"
+              >
+                <span class="analysis-verdict-text">{{ suggestion.text }}</span>
+                <span class="analysis-verdict-note">决策模型判断，仅供参考</span>
+              </div>
+              <p v-if="analysis.stale" class="analysis-warn">
+                源码在分析后发生过变化，结论可能已过期，建议重新分析。
+              </p>
+
+              <div v-if="riskRow" class="analysis-row">
+                <div class="analysis-row-head">
+                  <span class="analysis-row-label">{{ QUESTION_LABELS.risk_level }}</span>
+                  <span class="analysis-row-value" :title="riskRow.title">{{ riskRow.value }}</span>
+                </div>
+                <div class="analysis-track analysis-track--risk">
+                  <NTooltip
+                    v-for="segment in riskRow.segments"
+                    :key="segment.key"
+                    trigger="click"
+                    placement="top"
+                  >
+                    <template #trigger>
+                      <button
+                        type="button"
+                        class="analysis-segment analysis-segment--clickable"
+                        :style="{ flexGrow: segment.probability, backgroundColor: segment.color }"
+                        :aria-label="`${segment.label} ${segment.percent}%`"
+                      />
+                    </template>
+                    {{ segment.label }} · {{ segment.percent }}%
+                  </NTooltip>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                class="analysis-toggle"
+                :aria-expanded="analysisExpanded"
+                @click="analysisExpanded = !analysisExpanded"
+              >
+                <NIcon :component="analysisExpanded ? ChevronUp24Regular : ChevronDown24Regular" :size="14" />
+                {{ analysisExpanded ? '收起详细指标' : '查看详细指标' }}
+              </button>
+
+              <NCollapseTransition :show="analysisExpanded">
+                <div class="analysis-details" :inert="!analysisExpanded" :aria-hidden="!analysisExpanded">
+                <div v-if="ringRows.length" class="analysis-rings">
+                  <div v-for="ring in ringRows" :key="ring.key" class="analysis-ring">
+                    <div class="analysis-ring-visual">
+                      <NProgress
+                        type="circle"
+                        :percentage="ring.percent"
+                        :stroke-width="7"
+                        :show-indicator="false"
+                        :color="ring.color"
+                      />
+                      <span class="analysis-ring-value" :style="{ color: ring.color }">{{ ring.percent }}%</span>
+                    </div>
+                    <span class="analysis-ring-label">{{ ring.label }}</span>
+                  </div>
+                </div>
+
+                <div v-if="manualRow" class="analysis-row">
+                  <div class="analysis-row-head">
+                    <span class="analysis-row-label">{{ QUESTION_LABELS.needs_manual }}</span>
+                    <span class="analysis-row-value">{{ manualRow.percent }}%</span>
+                  </div>
+                  <div class="analysis-track">
+                    <span
+                      class="analysis-segment"
+                      :style="{ width: `${manualRow.percent}%`, backgroundColor: manualRow.color }"
+                    />
+                  </div>
+                </div>
+
+                <div v-if="categoryRow && categorySegments.length" class="analysis-row">
+                  <div class="analysis-row-head">
+                    <span class="analysis-row-label">{{ QUESTION_LABELS.category }}</span>
+                    <span class="analysis-row-value">{{ categoryRow.value }}</span>
+                  </div>
+                  <div class="analysis-track analysis-track--category">
+                    <NTooltip
+                      v-for="segment in categorySegments"
+                      :key="segment.key"
+                      trigger="click"
+                      placement="top"
+                    >
+                      <template #trigger>
+                        <button
+                          type="button"
+                          class="analysis-segment analysis-segment--clickable"
+                          :class="{
+                            'analysis-segment--category': !segment.chosen,
+                            'analysis-segment--chosen': segment.chosen,
+                          }"
+                          :style="{ flexGrow: segment.probability }"
+                          :aria-label="`${segment.label} ${segment.percent}%`"
+                        />
+                      </template>
+                      {{ segment.label }} · {{ segment.percent }}%
+                    </NTooltip>
+                  </div>
+                </div>
+                </div>
+              </NCollapseTransition>
+
+              <p class="analysis-meta">{{ analysisMeta }}</p>
+              <p v-if="staticHits.length" class="analysis-meta">
+                静态检查命中：{{ staticHits.join('、') }}
+              </p>
+              <p v-if="sourceTruncated" class="analysis-meta">
+                源码超长，仅送检前 40K 字符；截断后的代码可能丢失上下文。
+              </p>
+            </template>
+            <p v-else-if="analysisLoading" class="detail-text">读取中…</p>
+            <p v-else-if="analysisConfigured" class="detail-text">
+              还没有分析报告。分析只读取源码与静态事实，不执行插件。
+            </p>
+            <p v-else class="detail-text">未配置辅助审查服务。</p>
+          </section>
+
+          <section class="detail-section">
+            <h3 class="detail-section-title">审核备注</h3>
+            <NInput
+              v-model:value="note"
+              type="textarea"
+              :autosize="{ minRows: 2, maxRows: 4 }"
+              :maxlength="300"
+              placeholder="拒绝时必填，会展示给提交者；通过时可留空"
+            />
+          </section>
+
+          <div class="detail-actions">
+            <p v-if="!detail.can_review" class="inline-hint">
+              不能审核自己提交的插件，请让其他审核员处理。
+            </p>
+            <template v-else>
+              <template v-if="detail.status === 'pending'">
+              <AppButton
+                variant="solid"
+                size="sm"
+                :icon="CheckmarkCircle24Regular"
+                :loading="acting"
+                @click="review(detail, 'approved')"
+              >
+                通过并上架
+              </AppButton>
+              <AppButton
+                variant="outline"
+                size="sm"
+                :icon="DismissCircle24Regular"
+                :loading="acting"
+                @click="review(detail, 'rejected')"
+              >
+                拒绝
+              </AppButton>
+            </template>
+            <template v-else>
+              <AppButton
+                variant="solid"
+                size="sm"
+                :icon="ArrowUndo24Regular"
+                :loading="acting"
+                @click="review(detail, 'pending')"
+              >
+                撤回为待审核
+              </AppButton>
+              <AppButton
+                v-if="detail.status !== 'approved' && detail.status !== 'superseded'"
+                variant="outline"
+                size="sm"
+                :icon="CheckmarkCircle24Regular"
+                :loading="acting"
+                @click="review(detail, 'approved')"
+              >
+                通过并上架
+              </AppButton>
+              <AppButton
+                v-else
+                variant="outline"
+                size="sm"
+                :icon="DismissCircle24Regular"
+                :loading="acting"
+                @click="review(detail, 'rejected')"
+              >
+                拒绝
+              </AppButton>
+            </template>
+            </template>
+            <AppButton
+              v-if="canBanSubmitter"
+              variant="outline"
+              size="sm"
+              :icon="LockClosed24Regular"
+              @click="openBanModal"
+            >
+              封禁提交者
+            </AppButton>
+            <AppButton
+              variant="text"
+              size="sm"
+              class="detail-delete"
+              :loading="acting"
+              @click="removeItem(detail)"
+            >
+              删除
+            </AppButton>
+          </div>
+        </div>
+      </NDrawerContent>
+    </NDrawer>
+
+    <CapabilityBanModal
+      v-model:show="banOpen"
+      :uid="banTarget.uid"
+      :account-label="banTarget.label"
+    />
+  </div>
+</template>
+
+<style scoped>
+/* 与其它控制台页面同一套骨架：顶部工具栏 + 面板 + 卡片列表 */
+.console-plugins {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 16px;
+  min-width: 0;
+}
+
+.plugins-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.plugin-search {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 320px;
+}
+
+.plugin-search :deep(.n-input),
+.plugin-search :deep(.n-input__border),
+.plugin-search :deep(.n-input__state-border) {
+  width: 100%;
+  border-radius: var(--radius-sm);
+}
+
+.plugin-filter-control {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.plugin-filter-cascader {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  opacity: 0;
+}
+
+.plugin-filter-cascader :deep(.n-base-selection) {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+/* NCascader 的列宽由组件内部固定变量提供，主题层没有对应 token；覆盖列宽让菜单跟随文本长度 */
+:global(.console-plugin-filter-menu .n-cascader-submenu),
+:global(.console-plugin-filter-menu .n-cascader-submenu--virtual) {
+  width: max-content !important;
+  min-width: 0 !important;
+}
+
+:global(.console-plugin-filter-menu .n-cascader-option) {
+  width: max-content !important;
+  min-width: 0 !important;
+}
+
+.plugin-filter-button {
+  flex-shrink: 0;
+  border-radius: var(--radius-sm);
+  pointer-events: none;
+}
+
+.plugin-filter-button.plugin-filter-button--active {
+  color: var(--foreground);
+  border-color: var(--border-strong);
+  background: var(--accent);
+}
+
+.tab-group {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--muted);
+}
+
+.tab-btn {
+  height: 28px;
+  padding: 0 12px;
+  border: none;
+  border-radius: calc(var(--radius-lg) - 3px);
+  background: transparent;
+  color: var(--muted-foreground);
+  font-family: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+  transition: color 0.2s ease, background-color 0.2s ease;
+}
+
+.tab-btn:hover {
+  color: var(--foreground);
+}
+
+.tab-btn--on {
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: var(--shadow-sm);
+}
+
+/* 卡片网格与发现页同构：两列，窄屏单列 */
+.plugin-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.plugin-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+  cursor: pointer;
+  transition: border-color 0.2s ease, background-color 0.4s ease, box-shadow 0.2s ease;
+}
+
+.plugin-card:hover {
+  border-color: var(--muted-foreground);
+}
+
+.plugin-card:focus-visible {
+  outline: none;
+  border-color: var(--ring);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring) 35%, transparent);
+}
+
+.plugin-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.plugin-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--muted);
+  color: var(--muted-foreground);
+  overflow: hidden;
+  transition: background-color 0.4s ease, border-color 0.4s ease, color 0.4s ease;
+}
+
+.plugin-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.plugin-ident {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  padding-top: 1px;
+}
+
+.plugin-title-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.plugin-name {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--foreground);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  transition: color 0.4s ease;
+}
+
+.plugin-meta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: 0.6875rem;
+  line-height: 14px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  transition: color 0.4s ease;
+}
+
+.plugin-author-avatar {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  border-radius: var(--radius-full);
+  corner-shape: round;
+  object-fit: cover;
+  background: var(--muted);
+}
+
+.plugin-author {
+  flex-shrink: 1;
+}
+
+.plugin-meta-item {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.plugin-meta-dot {
+  flex-shrink: 0;
+}
+
+.plugin-meta :where(.plugin-meta-item):not(.plugin-author) {
+  flex-shrink: 0;
+}
+
+.plugin-desc {
+  margin: 0;
+  min-height: 34px;
+  font-size: 0.8125rem;
+  line-height: 1.55;
+  color: var(--muted-foreground);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  transition: color 0.4s ease;
+}
+
+.plugin-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.plugin-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  corner-shape: round;
+  font-size: 0.6875rem;
+  color: var(--muted-foreground);
+  transition: border-color 0.4s ease, color 0.4s ease;
+}
+
+.plugin-skeleton-desc {
+  min-height: 34px;
+}
+
+.plugin-skeleton-tags {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+}
+
+.plugin-card--skeleton {
+  cursor: default;
+  pointer-events: none;
+}
+
+.plugin-card--skeleton .plugin-ident {
+  gap: 5px;
+}
+
+.plugin-card--skeleton .plugin-ident .n-skeleton {
+  height: 16px;
+}
+
+.plugin-pagination {
+  display: flex;
+  justify-content: center;
+  margin-top: 14px;
+}
+
+.plugin-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 42px 24px;
+  text-align: center;
+}
+
+.plugin-empty-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 4px;
+  border-radius: var(--radius-full);
+  corner-shape: round;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  transition: background-color 0.4s ease, color 0.4s ease;
+}
+
+.plugin-empty-title {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--foreground);
+  transition: color 0.4s ease;
+}
+
+.plugin-empty-desc {
+  margin: 0 0 6px;
+  max-width: 320px;
+  font-size: 0.75rem;
+  line-height: 1.6;
+  color: var(--muted-foreground);
+  transition: color 0.4s ease;
+}
+
+.status-pill {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: var(--radius-full);
+  corner-shape: round;
+  font-size: 0.6875rem;
+  line-height: 1.5;
+  white-space: nowrap;
+  transition: color 0.4s ease;
+}
+
+.status-pill--warning {
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+}
+
+.status-pill--success {
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+}
+
+.status-pill--destructive {
+  color: var(--destructive);
+  background: color-mix(in srgb, var(--destructive) 12%, transparent);
+}
+
+.status-pill--muted {
+  color: var(--muted-foreground);
+  background: var(--muted);
+}
+
+/* ===== 详情抽屉 =====
+   抽屉内容包装器不带内边距，这里自己补，和设置抽屉的处理一致 */
+.detail-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 12px 24px 24px;
+  /* 折叠动画会改高度；把正文隔成独立绘制范围，避免桌面端整层抽屉重绘 */
+  contain: paint;
+}
+
+/* 每个区块各自缓存绘制结果：上面的源码、下面的备注不随折叠动画每帧重画 */
+.detail-body > .detail-section {
+  contain: paint;
+}
+
+/* 高度过渡单独提成合成层：桌面端抽屉本身是一个大合成层，不隔离会让
+   整层在动画期间每帧重绘（源码、图标等没变化的部分也会跟着刷） */
+.analysis-section {
+  will-change: transform;
+}
+
+.detail-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.detail-icon {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border-radius: var(--radius-sm);
+  object-fit: contain;
+  background: var(--muted);
+}
+
+.detail-icon--empty {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted-foreground);
+  border: 1px solid var(--border);
+}
+
+.detail-ident {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.detail-title {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--foreground);
+  transition: color 0.4s ease;
+}
+
+.detail-subline {
+  font-size: 0.78rem;
+  color: var(--subtle-foreground);
+  transition: color 0.4s ease;
+}
+
+.detail-meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 16px;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--muted);
+}
+
+.detail-meta div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.detail-meta dt {
+  font-size: 0.72rem;
+  color: var(--subtle-foreground);
+}
+
+.detail-meta dd {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--foreground);
+  word-break: break-all;
+}
+
+.detail-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.detail-section-title {
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--foreground);
+  transition: color 0.4s ease;
+}
+
+.analysis-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.analysis-verdict {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--muted);
+  transition: background-color 0.4s ease, border-color 0.4s ease;
+}
+
+.analysis-verdict--success {
+  border-color: color-mix(in srgb, var(--success) 30%, transparent);
+  background: color-mix(in srgb, var(--success) 10%, transparent);
+}
+
+.analysis-verdict--warning {
+  border-color: color-mix(in srgb, var(--warning) 30%, transparent);
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
+}
+
+.analysis-verdict--danger {
+  border-color: color-mix(in srgb, var(--destructive) 30%, transparent);
+  background: color-mix(in srgb, var(--destructive) 10%, transparent);
+}
+
+.analysis-verdict-text {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--foreground);
+  transition: color 0.4s ease;
+}
+
+.analysis-verdict-note {
+  font-size: 0.72rem;
+  color: var(--subtle-foreground);
+  transition: color 0.4s ease;
+}
+
+.analysis-warn {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
+  color: var(--warning);
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+
+.analysis-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* 整体风险是主判断，轨道加粗一档，和下面的详细指标区分开 */
+.analysis-track.analysis-track--risk {
+  height: 12px;
+  gap: 2px;
+}
+
+.analysis-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-family: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+  transition: color 0.2s ease;
+}
+
+.analysis-toggle:hover {
+  color: var(--foreground);
+}
+
+.analysis-details {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.analysis-rings {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.analysis-ring {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.analysis-ring-visual {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+}
+
+.analysis-ring-visual :deep(.n-progress) {
+  width: 100%;
+}
+
+.analysis-ring-value {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.87rem;
+  font-weight: 600;
+  color: var(--foreground);
+  transition: color 0.4s ease;
+}
+
+.analysis-ring-label {
+  font-size: 0.72rem;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  transition: color 0.4s ease;
+}
+
+/* 分类判断返回的是全部选项的概率：用多段条展示，点某段用 tooltip 给出名称 */
+.analysis-track.analysis-track--category {
+  height: 12px;
+  gap: 2px;
+  overflow: hidden;
+  background: transparent;
+}
+
+.analysis-segment--clickable {
+  flex: 0 1 0;
+  min-width: 8px;
+  height: 100%;
+  padding: 0;
+  border: none;
+  border-radius: 2px;
+  cursor: pointer;
+  transition: opacity 0.2s ease, background-color 0.4s ease;
+}
+
+.analysis-segment--category {
+  background: var(--muted-foreground);
+  opacity: 0.45;
+}
+
+.analysis-segment--category:hover {
+  opacity: 0.75;
+}
+
+.analysis-segment--chosen {
+  background: var(--foreground);
+  opacity: 1;
+}
+
+.analysis-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.analysis-row-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.78rem;
+}
+
+.analysis-row-label {
+  color: var(--muted-foreground);
+  transition: color 0.4s ease;
+}
+
+.analysis-row-value {
+  color: var(--foreground);
+  font-weight: 500;
+  text-align: right;
+  transition: color 0.4s ease;
+}
+
+.analysis-track {
+  display: flex;
+  height: 6px;
+  border-radius: var(--radius-full);
+  corner-shape: round;
+  overflow: hidden;
+  background: var(--muted);
+  transition: background-color 0.4s ease;
+}
+
+.analysis-segment {
+  height: 100%;
+  transition: width 0.3s ease, background-color 0.4s ease;
+}
+
+.analysis-meta {
+  margin: 0;
+  font-size: 0.72rem;
+  line-height: 1.6;
+  color: var(--subtle-foreground);
+  transition: color 0.4s ease;
+}
+
+.detail-text {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.7;
+  color: var(--muted-foreground);
+  white-space: pre-wrap;
+  word-break: break-word;
+  transition: color 0.4s ease;
+}
+.detail-changelog {
+  font-family: inherit;
+  max-height: 260px;
+  overflow: auto;
+}
+.detail-hash {
+  font-family: var(--font-mono, monospace);
+  font-size: 0.72rem;
+  word-break: break-all;
+}
+
+.detail-code {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--muted);
+  overflow: hidden;
+  /* 代码区独立成层：折叠动画期间抽屉整层重绘时不必重新栅格化源码 */
+  will-change: transform;
+}
+
+/* 固定最大高度并自行滚动：长插件不会把抽屉撑成一整屏 */
+.detail-code-scroll {
+  max-height: 360px;
+  overflow: auto;
+  padding: 12px 14px;
+}
+
+.detail-code-plain {
+  margin: 0;
+  color: var(--foreground);
+  font-family: 'Cascadia Code', 'Fira Code', 'SF Mono', Consolas, monospace;
+  font-size: 0.75rem;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.detail-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
+
+.detail-delete {
+  margin-left: auto;
+}
+
+.detail-delete:hover {
+  color: var(--destructive);
+}
+
+@media (width <= 720px) {
+  .console-plugins {
+    gap: 12px;
+  }
+
+  .detail-meta {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .detail-body {
+    padding: 12px 16px 24px;
+  }
+
+  .detail-code-scroll {
+    max-height: 300px;
+  }
+}
+
+@media (width <= 640px) {
+  .plugin-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* 窄屏元信息放不下「账号 · 版本 · 体积 · 时间」，提交时间收进详情抽屉 */
+  .plugin-meta-time {
+    display: none;
+  }
+}
+</style>

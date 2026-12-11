@@ -1,17 +1,16 @@
 <script setup>
 import { computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { NDrawer, NDrawerContent, NIcon } from 'naive-ui'
+import { NIcon } from 'naive-ui'
 import {
   Bug24Regular,
   ChevronRight24Regular,
   CommentNote24Regular,
   Lightbulb24Regular,
+  PuzzlePiece24Regular,
   Send24Regular,
 } from '@vicons/fluent'
-import { useIsMobile } from '../../composables/useIsMobile.js'
-import { useMobileSheet } from '../../composables/useMobileSheet.js'
-import SheetHandle from '../../components/ui/SheetHandle.vue'
+import AppDrawer from '../../components/ui/AppDrawer.vue'
 import ConsoleSkeleton from './ConsoleSkeleton.vue'
 
 /* 待办抽屉：概览上的卡片只留总数，要点开才知道具体是哪几件事。
@@ -29,16 +28,11 @@ const emit = defineEmits(['update:show'])
 
 const router = useRouter()
 const route = useRoute()
-const { isMobile } = useIsMobile()
-const { mobile, sheetPlacement, sheetWidth, sheetHeight, sheetHeaderStyle, sheetStyle } =
-  useMobileSheet(isMobile, {
-    width: 640,
-    desktopStyle: {
-      background: 'var(--background)',
-      borderLeft: '1px solid var(--border)',
-      boxShadow: 'var(--shadow-drawer)',
-    },
-  })
+const DESKTOP_STYLE = {
+  background: 'var(--background)',
+  borderLeft: '1px solid var(--border)',
+  boxShadow: 'var(--shadow-drawer)',
+}
 
 /* 抽屉是页面级浮层：换页后收起，免得它继续盖在新页面上 */
 watch(
@@ -69,6 +63,9 @@ const breakdown = computed(() => {
   if ('feedback_pending' in props.counts) {
     parts.push(`建议反馈 ${props.counts.feedback_pending}`)
   }
+  if ('plugins_pending' in props.counts) {
+    parts.push(`插件审核 ${props.counts.plugins_pending}`)
+  }
   return parts.join(' · ')
 })
 
@@ -78,17 +75,23 @@ const emptyText = computed(() => {
 })
 
 function toneOf(item) {
-  if (item.type === 'submission') return 'info'
+  if (item.type === 'submission' || item.type === 'plugin') return 'info'
   return KIND_TONES[item.kind] || 'info'
 }
 
 function iconOf(item) {
   if (item.type === 'submission') return Send24Regular
+  if (item.type === 'plugin') return PuzzlePiece24Regular
   return KIND_ICONS[item.kind] || CommentNote24Regular
 }
 
 function subtitleOf(item) {
-  const head = item.type === 'submission' ? '网址提交' : KIND_LABELS[item.kind] || '反馈'
+  const head =
+    item.type === 'submission'
+      ? '网址提交'
+      : item.type === 'plugin'
+        ? '插件审核'
+        : KIND_LABELS[item.kind] || '反馈'
   return item.subtitle ? `${head} · ${item.subtitle}` : head
 }
 
@@ -106,28 +109,24 @@ function relativeTime(seconds) {
 
 function open(item) {
   emit('update:show', false)
-  const path = item.type === 'submission' ? '/console/submissions' : '/console/feedback'
-  router.push({ path, query: { id: String(item.id) } })
+  const paths = {
+    submission: '/console/submissions',
+    plugin: '/console/plugins',
+    feedback: '/console/feedback',
+  }
+  router.push({ path: paths[item.type] || '/console', query: { id: String(item.id) } })
 }
 </script>
 
 <template>
-  <NDrawer
+  <AppDrawer
     :show="show"
-    :placement="sheetPlacement"
-    :width="sheetWidth"
-    :height="sheetHeight"
-    :style="sheetStyle"
-    :z-index="2100"
+    title="待办事项"
+    :width="640"
+    :desktop-style="DESKTOP_STYLE"
+    :body-content-style="{ padding: '0' }"
     @update:show="emit('update:show', $event)"
   >
-    <SheetHandle v-if="mobile" :show="show" @close="emit('update:show', false)" />
-    <NDrawerContent
-      title="待办事项"
-      closable
-      :body-content-style="{ padding: '0' }"
-      :header-style="sheetHeaderStyle"
-    >
       <div class="todo-body">
         <div class="todo-summary">
           <span class="todo-total">
@@ -192,8 +191,7 @@ function open(item) {
           只列出最近的一批，其余请到对应页面处理
         </p>
       </div>
-    </NDrawerContent>
-  </NDrawer>
+  </AppDrawer>
 </template>
 
 <style scoped>

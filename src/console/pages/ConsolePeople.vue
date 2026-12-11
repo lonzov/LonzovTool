@@ -20,7 +20,7 @@ import { uploadMediaImage } from '../mediaUpload.js'
 import ConsolePanel from '../components/ConsolePanel.vue'
 import ConsoleSkeleton from '../components/ConsoleSkeleton.vue'
 import { confirmDialog } from '../../composables/useConfirm.js'
-import { submitOnEnter } from '../enterSubmit.js'
+import { submitOnEnter } from '../../utils/enterSubmit.js'
 import { consoleFetch } from '../consoleRequest.js'
 import { useSensitiveTrust } from '../useSensitiveTrust.js'
 

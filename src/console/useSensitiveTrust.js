@@ -2,11 +2,12 @@ import { ref } from 'vue'
 import { consoleFetch, setVerificationRequiredHandler } from './consoleRequest.js'
 
 /**
- * 低敏感操作的短时信任。
+ * 控制台敏感操作的身份确认。
  *
- * 服务端在身份确认成功后开启 3 小时窗口：这段时间里内容编辑、账号管理、设备下线都不再打断。
- * 信任是账号级、存在服务端的，这里只缓存到期时间用于"要不要弹窗"的判断——
- * 真正放行与否始终由接口决定，前端缓存失效最多多弹一次窗。
+ * 服务端把敏感操作分两档：内容编辑、账号管理、设备下线这类可回滚操作，确认一次后进入
+ * 3 小时信任窗口；重置他人密码、关闭他人动态口令这类凭据操作每次都必须重新确认。
+ * 因此这里有两个入口：ensureTrust() 在窗口内直接放行，ensureReceipt() 无条件弹窗并交出
+ * 一次性凭证。信任只是服务端窗口在本地的一份近似缓存，真正放行与否始终由接口决定。
  */
 const OPTIONS_URL = '/api/v1/console/verify/options'
 const DEFAULT_DESCRIPTION = '为了账号的安全，请先确认是你本人'
@@ -16,7 +17,11 @@ const trustUntil = ref(0)
 const modalOpen = ref(false)
 const modalDescription = ref(DEFAULT_DESCRIPTION)
 let loaded = false
-// 同一时刻只保留一次确认：并发调用共享同一个 Promise，后发起的不会把先发起的 resolver 顶掉
+/**
+ * 同一时刻只保留一次确认：并发调用共享同一个弹窗。
+ * waiters 分开记类型——可回滚操作只关心能否继续，凭据操作要拿一次性 token，
+ * 两类并发时不能拿对方的返回值凑数。
+ */
 let pending = null
 
 function trusted() {
@@ -33,19 +38,18 @@ async function refresh() {
   loaded = true
 }
 
-function requestVerification(description) {
-  if (pending) {
-    if (description) modalDescription.value = description
-    return pending.promise
+function requestVerification(description, kind) {
+  if (!pending) {
+    pending = { waiters: [] }
+    modalDescription.value = description || DEFAULT_DESCRIPTION
+  } else if (description) {
+    modalDescription.value = description
   }
-  modalDescription.value = description || DEFAULT_DESCRIPTION
   modalOpen.value = true
-  let resolve
-  const promise = new Promise((done) => {
-    resolve = done
+  const current = pending
+  return new Promise((resolve) => {
+    current.waiters.push({ kind, resolve })
   })
-  pending = { promise, resolve }
-  return promise
 }
 
 /**
@@ -56,24 +60,52 @@ async function ensureTrust() {
   if (trusted()) return true
   if (!loaded) await refresh()
   if (trusted()) return true
-  return requestVerification(DEFAULT_DESCRIPTION)
+  return requestVerification(DEFAULT_DESCRIPTION, 'trust')
 }
 
-/** 验证弹窗通过后回填信任窗口；token 由调用方按需带给一次性凭证接口。 */
-function resolveVerification() {
+/**
+ * 凭据操作专用：跨过信任窗口，每次调用都要求重新确认，成功时返回一次性 token。
+ * 没拿到 token 按取消处理，避免调用方带着空凭证去撞服务端。
+ * @param {string} [description] 弹窗里的说明
+ * @returns {Promise<string|null>}
+ */
+function ensureReceipt(description) {
+  return requestVerification(description, 'receipt')
+}
+
+function settlePending() {
   const done = pending
   pending = null
+  modalDescription.value = DEFAULT_DESCRIPTION
+  return done
+}
+
+/**
+ * 验证弹窗通过后结算等待方。凭据等待方立刻拿 token 去提交；可回滚操作等信任窗口刷新后
+ * 再放行，避免紧接着的 ensureTrust 读到旧窗口又弹一次。
+ */
+function resolveVerification(token) {
+  const done = settlePending()
+  const receipt = typeof token === 'string' ? token : ''
+  if (done) {
+    for (const waiter of done.waiters) {
+      if (waiter.kind === 'receipt') waiter.resolve(receipt || null)
+    }
+  }
   refresh().then(() => {
-    done?.resolve(true)
-    modalDescription.value = DEFAULT_DESCRIPTION
+    if (!done) return
+    for (const waiter of done.waiters) {
+      if (waiter.kind !== 'receipt') waiter.resolve(true)
+    }
   })
 }
 
 function cancelVerification() {
-  const done = pending
-  pending = null
-  modalDescription.value = DEFAULT_DESCRIPTION
-  done?.resolve(false)
+  const done = settlePending()
+  if (!done) return
+  for (const waiter of done.waiters) {
+    waiter.resolve(waiter.kind === 'receipt' ? null : false)
+  }
 }
 
 /**
@@ -82,7 +114,7 @@ function cancelVerification() {
  */
 function recoverVerification() {
   trustUntil.value = 0
-  requestVerification(RECOVERY_DESCRIPTION)
+  requestVerification(RECOVERY_DESCRIPTION, 'trust')
 }
 
 setVerificationRequiredHandler(recoverVerification)
@@ -93,6 +125,7 @@ export function useSensitiveTrust() {
     modalDescription,
     refresh,
     ensureTrust,
+    ensureReceipt,
     resolveVerification,
     cancelVerification,
   }

@@ -8,7 +8,7 @@ import ConsolePanel from '../components/ConsolePanel.vue'
 import ConsoleSkeleton from '../components/ConsoleSkeleton.vue'
 import { confirmDialog } from '../../composables/useConfirm.js'
 import { consoleFetch } from '../consoleRequest.js'
-import { openImageLightbox } from '../useImageLightbox.js'
+import { openImageLightbox } from '../../composables/useImageLightbox.js'
 
 const ORPHANS_URL = '/api/v1/console/system/assets/orphans'
 const PRUNE_URL = '/api/v1/console/system/assets/orphans/prune'

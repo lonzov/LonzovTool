@@ -5,6 +5,7 @@ import { NIcon, NInput, NInputNumber, useMessage } from 'naive-ui'
 import {
   ArrowClockwise24Regular,
   ChevronDown24Regular,
+  Filter24Regular,
   History24Regular,
   Search16Regular,
   Settings24Regular,
@@ -13,6 +14,8 @@ import AppButton from '../../components/ui/AppButton.vue'
 import AppModal from '../../components/ui/AppModal.vue'
 import ConsolePanel from '../components/ConsolePanel.vue'
 import ConsoleSkeleton from '../components/ConsoleSkeleton.vue'
+import LogsFilterModal from '../components/LogsFilterModal.vue'
+import { auditActionLabel } from '../auditActions.js'
 import { consoleFetch } from '../consoleRequest.js'
 import { usePermissions } from '../usePermissions.js'
 
@@ -20,12 +23,8 @@ const LOGS_URL = '/api/v1/console/logs'
 const RETENTION_URL = '/api/v1/console/logs/retention'
 const PAGE_SIZE = 100
 
-const LEVELS = [
-  { key: 'all', label: '全部' },
-  { key: 'info', label: '信息' },
-  { key: 'warn', label: '警告' },
-  { key: 'error', label: '错误' },
-]
+/* 两类日志同表分 scope：页面统一入口，靠筛选区分来源 */
+const LOG_SCOPE_DESC = '管理日志记录管理员操作；系统日志记录访客与后台任务事件。'
 
 const route = useRoute()
 const router = useRouter()
@@ -34,20 +33,32 @@ const { can } = usePermissions()
 const canManageRetention = computed(() => can('system.manage'))
 
 const rows = ref([])
-const level = ref('all')
+/** 默认看全部来源；来源与级别都是筛选条件，不是常驻页签 */
 const keyword = ref('')
+const filters = ref({ rules: [] })
+const filterOpen = ref(false)
 const loading = ref(false)
 const loadingMore = ref(false)
 const errorText = ref('')
 const hasMore = ref(false)
 const oldestId = ref(0)
 
-const hasFilter = computed(() => level.value !== 'all' || keyword.value.trim() !== '')
+const activeFilterCount = computed(() => filters.value.rules.length)
+const hasFilter = computed(() => activeFilterCount.value > 0 || keyword.value.trim() !== '')
 
-function params(extra = {}) {
-  const query = new URLSearchParams({ limit: String(PAGE_SIZE) })
-  if (level.value !== 'all') query.set('level', level.value)
-  if (keyword.value.trim()) query.set('q', keyword.value.trim())
+/** 没按来源筛选时才需要标记每条记录来自哪类日志 */
+const showScope = computed(() => !filters.value.rules.some((rule) => rule.field === 'scope'))
+
+function buildParams(extra = {}) {
+  const query = new URLSearchParams({ limit: String(PAGE_SIZE), scope: 'all' })
+  for (const rule of filters.value.rules) {
+    // 来源与级别是接口的独立参数，其余规则（含时间）走统一的 filter 通道
+    if (rule.field === 'scope') query.set('scope', rule.value)
+    else if (rule.field === 'level') query.set('level', rule.value)
+    else query.append('filter', `${rule.field}:${rule.op}:${rule.value}`)
+  }
+  const word = keyword.value.trim()
+  if (word) query.set('q', word)
   for (const [key, value] of Object.entries(extra)) {
     if (value) query.set(key, String(value))
   }
@@ -69,7 +80,7 @@ async function load() {
   loading.value = true
   errorText.value = ''
   try {
-    const payload = await consoleFetch(`${LOGS_URL}?${params()}`)
+    const payload = await consoleFetch(`${LOGS_URL}?${buildParams()}`)
     rows.value = toNewestFirst(payload?.items || [])
     hasMore.value = !!payload?.has_more
     oldestId.value = rows.value.length ? rows.value[rows.value.length - 1].id : 0
@@ -85,7 +96,7 @@ async function loadMore() {
   if (loadingMore.value || !hasMore.value || !oldestId.value) return
   loadingMore.value = true
   try {
-    const payload = await consoleFetch(`${LOGS_URL}?${params({ before: oldestId.value })}`)
+    const payload = await consoleFetch(`${LOGS_URL}?${buildParams({ before: oldestId.value })}`)
     const older = toNewestFirst(payload?.items || [])
     rows.value = rows.value.concat(older)
     hasMore.value = !!payload?.has_more
@@ -98,9 +109,12 @@ async function loadMore() {
   }
 }
 
-function pickLevel(key) {
-  if (level.value === key) return
-  level.value = key
+function applyFilters(next) {
+  filters.value = next
+  // 换筛选条件就是换数据集：先清空旧行，避免上一条件的结果短暂停留
+  rows.value = []
+  hasMore.value = false
+  oldestId.value = 0
   load()
 }
 
@@ -118,7 +132,7 @@ function clearSearch() {
 }
 
 function clearFilters() {
-  level.value = 'all'
+  filters.value = { rules: [] }
   keyword.value = ''
   load()
 }
@@ -134,12 +148,10 @@ function pad(value) {
 function formatTime(timestamp) {
   const date = new Date(timestamp * 1000)
   if (Number.isNaN(date.getTime())) return '—'
-  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
-}
-
-function formatTitle(timestamp) {
-  const date = new Date(timestamp * 1000)
-  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('zh-CN', { hour12: false })
+  return (
+    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ` +
+    `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+  )
 }
 
 const LEVEL_STYLE = {
@@ -150,6 +162,16 @@ const LEVEL_STYLE = {
 
 function levelOf(row) {
   return LEVEL_STYLE[row.level] || LEVEL_STYLE.info
+}
+
+const SCOPE_LABEL = { admin: '管理', system: '系统' }
+
+function scopeOf(row) {
+  return SCOPE_LABEL[row.scope] || ''
+}
+
+function eventTitle(row) {
+  return row.target ? `${row.action} · ${row.target}` : row.action
 }
 
 const retentionVisible = ref(false)
@@ -234,21 +256,6 @@ onMounted(load)
 <template>
   <div class="console-logs">
     <div class="logs-toolbar">
-      <div class="tab-group" role="tablist">
-        <button
-          v-for="item in LEVELS"
-          :key="item.key"
-          class="tab-btn"
-          :class="{ 'tab-btn--on': level === item.key }"
-          type="button"
-          role="tab"
-          :aria-selected="level === item.key"
-          @click="pickLevel(item.key)"
-        >
-          {{ item.label }}
-        </button>
-      </div>
-
       <NInput
         v-model:value="keyword"
         class="logs-search"
@@ -264,6 +271,16 @@ onMounted(load)
       </NInput>
 
       <div class="logs-actions">
+        <AppButton
+          variant="outline"
+          size="sm"
+          :icon="Filter24Regular"
+          :class="{ 'tool-btn--on': activeFilterCount > 0 }"
+          @click="filterOpen = true"
+        >
+          筛选
+          <span v-if="activeFilterCount" class="tool-count">{{ activeFilterCount }}</span>
+        </AppButton>
         <AppButton
           variant="outline"
           size="sm"
@@ -287,7 +304,7 @@ onMounted(load)
 
     <p v-if="errorText" class="inline-hint inline-hint--error" role="alert">{{ errorText }}</p>
 
-    <ConsolePanel :icon="History24Regular" title="日志记录">
+    <ConsolePanel :icon="History24Regular" title="审计记录" :description="LOG_SCOPE_DESC">
       <template #extra>
         <span v-if="loading && !rows.length" class="count-tag">
           <ConsoleSkeleton width="10em" height="1.2em" />
@@ -297,40 +314,42 @@ onMounted(load)
         </span>
       </template>
 
-      <div v-if="loading && !rows.length" class="log-rows" aria-hidden="true">
-        <div class="log-row log-row--head">
-          <span>时间</span>
-          <span>级别</span>
-          <span>动作</span>
-          <span>操作者与对象</span>
-          <span>来源 IP</span>
-        </div>
-        <div v-for="index in 8" :key="index" class="log-row">
-          <span class="log-time">
-            <ConsoleSkeleton width="86%" height="1.2em" />
-          </span>
-          <span>
-            <ConsoleSkeleton width="44" :height="18" radius="var(--radius-full)" />
-          </span>
-          <ConsoleSkeleton :width="index % 2 ? '72%' : '58%'" height="1.2em" />
-          <div class="log-content">
-            <ConsoleSkeleton width="64%" height="1.2em" />
-            <ConsoleSkeleton :width="index % 2 ? '48%' : '36%'" height="1.1em" />
+      <div v-if="loading && !rows.length" class="log-scroll" aria-hidden="true">
+        <div class="log-table">
+          <div class="log-row log-row--head">
+            <span class="cell cell--time">时间</span>
+            <span class="cell cell--user">用户名</span>
+            <span class="cell cell--event">事件</span>
+            <span class="cell cell--ip">IP</span>
+            <span class="cell cell--level">级别</span>
+            <span class="cell cell--detail">详情</span>
           </div>
-          <span class="log-ip">
-            <ConsoleSkeleton width="76%" height="1.2em" />
-          </span>
+          <div v-for="index in 8" :key="index" class="log-row">
+            <div class="cell cell--time">
+              <ConsoleSkeleton width="80%" height="1.2em" />
+            </div>
+            <div class="cell cell--user">
+              <ConsoleSkeleton width="70%" height="1.2em" />
+            </div>
+            <div class="cell cell--event">
+              <ConsoleSkeleton :width="index % 2 ? '72%' : '58%'" height="1.2em" />
+            </div>
+            <div class="cell cell--ip">
+              <ConsoleSkeleton width="76%" height="1.2em" />
+            </div>
+            <div class="cell cell--level">
+              <ConsoleSkeleton width="44" :height="18" radius="var(--radius-full)" />
+            </div>
+            <div class="cell cell--detail">
+              <ConsoleSkeleton :width="index % 2 ? '86%' : '64%'" height="1.1em" />
+            </div>
+          </div>
         </div>
       </div>
       <div v-else-if="!rows.length && !errorText" class="empty-state">
         <p>{{ hasFilter ? '没有匹配的记录' : '还没有日志' }}</p>
         <div class="empty-actions">
-          <AppButton
-            v-if="hasFilter"
-            variant="outline"
-            size="sm"
-            @click="clearFilters"
-          >
+          <AppButton v-if="hasFilter" variant="outline" size="sm" @click="clearFilters">
             清除筛选
           </AppButton>
           <AppButton variant="outline" size="sm" :disabled="loading" @click="load">
@@ -339,28 +358,50 @@ onMounted(load)
         </div>
       </div>
 
-      <div v-else-if="rows.length" class="log-rows">
-        <div class="log-row log-row--head">
-          <span>时间</span>
-          <span>级别</span>
-          <span>动作</span>
-          <span>操作者与对象</span>
-          <span>来源 IP</span>
-        </div>
-        <div v-for="row in rows" :key="row.id" class="log-row">
-          <span class="log-time" :title="formatTitle(row.created_at)">
-            {{ formatTime(row.created_at) }}
-          </span>
-          <span :class="levelOf(row).className">{{ levelOf(row).label }}</span>
-          <span class="log-action" :title="row.action">{{ row.action }}</span>
-          <div class="log-content">
-            <div class="log-line">
-              <span class="log-actor">{{ row.actor || '匿名' }}</span>
-              <span v-if="row.target" class="log-target" :title="row.target">· {{ row.target }}</span>
+      <template v-else-if="rows.length">
+        <div class="log-scroll">
+          <div class="log-table">
+            <div class="log-row log-row--head">
+              <span class="cell cell--time">时间</span>
+              <span class="cell cell--user">用户名</span>
+              <span class="cell cell--event">事件</span>
+              <span class="cell cell--ip">IP</span>
+              <span class="cell cell--level">级别</span>
+              <span class="cell cell--detail">详情</span>
             </div>
-            <p v-if="row.detail" class="log-detail" :title="row.detail">{{ row.detail }}</p>
+            <div v-for="row in rows" :key="row.id" class="log-row">
+              <div class="cell cell--time">
+                <span class="cell-label">时间</span>
+                <span class="log-time">{{ formatTime(row.created_at) }}</span>
+              </div>
+              <div class="cell cell--user">
+                <span class="cell-label">用户名</span>
+                <span class="log-actor">
+                  <span v-if="showScope" class="log-scope">{{ scopeOf(row) }}</span>
+                  <span class="log-actor-name">{{ row.actor || '匿名' }}</span>
+                </span>
+              </div>
+              <div class="cell cell--event">
+                <span class="cell-label">事件</span>
+                <span class="log-event" :title="eventTitle(row)">
+                  <span class="log-event-name">{{ auditActionLabel(row.action) }}</span>
+                  <span v-if="row.target" class="log-target">（{{ row.target }}）</span>
+                </span>
+              </div>
+              <div class="cell cell--ip">
+                <span class="cell-label">IP</span>
+                <span class="log-ip">{{ row.ip || '—' }}</span>
+              </div>
+              <div class="cell cell--level">
+                <span class="cell-label">级别</span>
+                <span :class="levelOf(row).className">{{ levelOf(row).label }}</span>
+              </div>
+              <div class="cell cell--detail">
+                <span class="cell-label">详情</span>
+                <span class="log-detail" :title="row.detail">{{ row.detail || '—' }}</span>
+              </div>
+            </div>
           </div>
-          <span class="log-ip">{{ row.ip || '—' }}</span>
         </div>
 
         <div class="log-footer">
@@ -376,8 +417,10 @@ onMounted(load)
           </AppButton>
           <span v-else class="log-end">已经到底了</span>
         </div>
-      </div>
+      </template>
     </ConsolePanel>
+
+    <LogsFilterModal v-model:show="filterOpen" :filters="filters" @apply="applyFilters" />
 
     <AppModal
       v-model:show="retentionVisible"
@@ -479,38 +522,6 @@ onMounted(load)
   flex-wrap: wrap;
 }
 
-.tab-group {
-  display: inline-flex;
-  gap: 2px;
-  padding: 3px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--muted);
-}
-
-.tab-btn {
-  height: 28px;
-  padding: 0 12px;
-  border: none;
-  border-radius: calc(var(--radius-lg) - 3px);
-  background: transparent;
-  color: var(--muted-foreground);
-  font-family: inherit;
-  font-size: 0.8125rem;
-  cursor: pointer;
-  transition: color 0.2s ease, background-color 0.2s ease;
-}
-
-.tab-btn:hover {
-  color: var(--foreground);
-}
-
-.tab-btn--on {
-  background: var(--card);
-  color: var(--foreground);
-  box-shadow: var(--shadow-sm);
-}
-
 .logs-search {
   width: 260px;
   max-width: 100%;
@@ -529,6 +540,25 @@ onMounted(load)
   margin-left: auto;
 }
 
+.tool-btn--on {
+  border-color: var(--border-strong);
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.tool-count {
+  min-width: 18px;
+  margin-left: 2px;
+  padding: 0 5px;
+  border-radius: var(--radius-full);
+  corner-shape: round;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  line-height: 18px;
+  text-align: center;
+}
+
 .empty-state {
   display: flex;
   flex-direction: column;
@@ -538,7 +568,7 @@ onMounted(load)
   border: 1px dashed var(--border);
   border-radius: var(--radius-lg);
   color: var(--subtle-foreground);
-  font-size: 0.8rem;
+  font-size: 0.8125rem;
   text-align: center;
 }
 
@@ -559,39 +589,116 @@ onMounted(load)
   font-variant-numeric: tabular-nums;
 }
 
-.log-rows {
+/* ===== 列表：宽表格，列宽按内容给足，放不下时横向滚动 =====
+   表格高度收到一屏以内：横向滚动条始终停在可视区底部，不用先滚到 100 条末尾才能拖。
+   表头在内部滚动时吸顶，列名不会跟着丢。 */
+.log-scroll {
+  max-height: max(360px, calc(100vh - 320px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.log-scroll::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+.log-scroll::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: var(--radius-full);
+  corner-shape: round;
+  background: var(--border-strong);
+  background-clip: content-box;
+}
+
+.log-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--muted-foreground);
+  background-clip: content-box;
+}
+
+.log-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.log-table {
   display: flex;
   flex-direction: column;
+  min-width: 1420px;
 }
 
 .log-row {
   display: grid;
-  grid-template-columns: 118px 52px minmax(220px, 1.1fr) minmax(0, 1.6fr) 104px;
-  align-items: baseline;
-  gap: 12px;
-  padding: 9px 0;
+  grid-template-columns: 185px 180px minmax(390px, 1.6fr) 150px 96px minmax(320px, 1.2fr);
+  align-items: center;
+  gap: 16px;
+  padding: 13px 8px;
   border-bottom: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  transition: background-color 0.2s ease;
+}
+
+.log-row:not(.log-row--head):hover {
+  background: var(--accent);
 }
 
 .log-row--head {
-  padding: 0 0 8px;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 0 8px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--card);
   color: var(--subtle-foreground);
   font-size: 0.75rem;
-}
-
-.log-row--head > span:last-child {
-  text-align: right;
+  font-weight: 500;
 }
 
 .log-row:last-of-type {
   border-bottom: none;
 }
 
+.cell {
+  min-width: 0;
+}
+
+.cell-label {
+  display: none;
+}
+
 .log-time {
   color: var(--muted-foreground);
-  font-size: 0.75rem;
+  font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.log-actor {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.log-actor-name {
+  overflow: hidden;
+  color: var(--foreground);
+  font-size: 0.875rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 来源标记：没按来源筛选时才出现，只在全部视图区分两类日志。
+   保持辅助层级，不抢正文焦点。 */
+.log-scope {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--subtle-foreground);
+  font-size: 0.75rem;
+  line-height: 16px;
 }
 
 .level {
@@ -601,6 +708,7 @@ onMounted(load)
   corner-shape: round;
   font-size: 0.75rem;
   line-height: 1.5;
+  white-space: nowrap;
 }
 
 .level--info {
@@ -618,60 +726,33 @@ onMounted(load)
   color: var(--destructive);
 }
 
-.log-action {
-  display: -webkit-box;
+.log-event {
+  display: block;
   overflow: hidden;
   color: var(--foreground);
-  font-family: 'Cascadia Code', 'Fira Code', 'SF Mono', Consolas, monospace;
-  font-size: 0.75rem;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-}
-
-.log-content {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.log-line {
-  display: flex;
-  align-items: baseline;
-  gap: 4px;
-  min-width: 0;
-  font-size: 0.78rem;
-}
-
-.log-actor {
-  flex-shrink: 0;
-  color: var(--foreground);
+  font-size: 0.875rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .log-target {
-  overflow: hidden;
   color: var(--muted-foreground);
-  text-overflow: ellipsis;
+}
+
+.log-ip {
+  color: var(--muted-foreground);
+  font-family: 'Cascadia Code', 'Fira Code', 'SF Mono', Consolas, monospace;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
 .log-detail {
-  margin: 0;
+  display: block;
   overflow: hidden;
   color: var(--muted-foreground);
-  font-size: 0.75rem;
+  font-size: 0.875rem;
   text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.log-ip {
-  color: var(--subtle-foreground);
-  font-size: 0.75rem;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
   white-space: nowrap;
 }
 
@@ -686,6 +767,7 @@ onMounted(load)
   font-size: 0.75rem;
 }
 
+/* ===== 留存设置 ===== */
 .retention-body {
   display: flex;
   flex-direction: column;
@@ -736,27 +818,102 @@ onMounted(load)
   gap: 8px;
 }
 
-@media (width <= 900px) {
-  .log-row--head {
-    display: none;
-  }
-
-  .log-row {
-    grid-template-columns: 104px 52px minmax(0, 1fr);
-    row-gap: 2px;
-  }
-
-  .log-content {
-    grid-column: 1 / -1;
-  }
-
-  .log-ip {
-    display: none;
+/* ===== 窄屏：表格转卡片，字段带标签，列表不再横向滚动 ===== */
+@media (width <= 771px) {
+  .logs-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
   }
 
   .logs-search {
     width: 100%;
-    order: 3;
+  }
+
+  .logs-actions {
+    margin-left: 0;
+  }
+
+  .log-scroll {
+    max-height: none;
+    overflow: visible;
+  }
+
+  .log-table {
+    min-width: 0;
+    gap: 12px;
+  }
+
+  .log-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto auto auto auto;
+    gap: 14px 16px;
+    padding: 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--card);
+  }
+
+  .log-row:last-of-type {
+    border-bottom: 1px solid var(--border);
+  }
+
+  .log-row--head {
+    display: none;
+  }
+
+  .cell--time {
+    grid-column: 1;
+    grid-row: 1;
+    align-self: center;
+  }
+
+  .cell--level {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    align-self: center;
+  }
+
+  .cell--user {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  /* 事件是主体信息且常带长对象名，独占整行，避免被压成五六行 */
+  .cell--event {
+    grid-column: 1 / -1;
+    grid-row: 3;
+  }
+
+  .cell--ip {
+    grid-column: 2;
+    grid-row: 2;
+  }
+
+  .cell--detail {
+    grid-column: 1 / -1;
+    grid-row: 4;
+  }
+
+  .cell-label {
+    display: block;
+    margin-bottom: 4px;
+    color: var(--subtle-foreground);
+    font-size: 0.75rem;
+    line-height: 1.3;
+  }
+
+  .cell--level .cell-label {
+    display: none;
+  }
+
+  .log-actor-name,
+  .log-event,
+  .log-detail {
+    /* 窄屏没有 hover tooltip，截断就等于丢信息；卡片按内容增高，完整展示 */
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 
