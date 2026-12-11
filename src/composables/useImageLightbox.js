@@ -1,8 +1,8 @@
 /**
- * 截图灯箱：按需加载 Viewer.js。
+ * 图片灯箱：按需加载 Viewer.js。
  *
- * 只在控制台里用，所以不放进首屏包：第一次点开截图时才拉 JS 与 CSS，
- * 公开站访客永远不会为它付出下载成本。
+ * 不在首屏包里：第一次点开图片时才拉 JS 与 CSS，不点大图的访客永远不会为它付出下载成本。
+ * 控制台截图与文档图片共用这一份，避免同一套 Viewer 的生命周期管理写两遍。
  */
 
 let ViewerClass = null
@@ -30,14 +30,16 @@ function teardownViewer() {
 }
 
 /**
- * 打开一组截图。
- * @param {string[]} urls 图片地址（本站鉴权接口，同源请求会带上会话 Cookie）
+ * 打开一组图片。
+ * @param {string[]} urls 图片地址
  * @param {number} startIndex 从第几张开始看
+ * @param {{ labels?: string[] }} [options] labels 为每张图的说明，用作灯箱标题
  */
-export async function openImageLightbox(urls, startIndex = 0) {
+export async function openImageLightbox(urls, startIndex = 0, options = {}) {
   const list = (urls || []).filter(Boolean)
   if (!list.length) return
 
+  const labels = Array.isArray(options.labels) ? options.labels : []
   const token = ++openToken
   teardownViewer()
 
@@ -46,15 +48,15 @@ export async function openImageLightbox(urls, startIndex = 0) {
   if (token !== openToken) return
 
   const source = document.createElement('div')
-  source.className = 'console-image-viewer-source'
+  source.className = 'image-viewer-source'
   source.style.display = 'none'
-  for (const src of list) {
+  list.forEach((src, index) => {
     const image = document.createElement('img')
     image.src = src
-    image.alt = '反馈截图'
+    image.alt = labels[index] || ''
     image.loading = 'eager'
     source.appendChild(image)
-  }
+  })
   document.body.appendChild(source)
   viewerSource = source
 
@@ -63,7 +65,7 @@ export async function openImageLightbox(urls, startIndex = 0) {
     initialViewIndex: Math.min(Math.max(startIndex, 0), list.length - 1),
     zIndex: 2300,
     navbar: false,
-    title: false,
+    title: labels.some(Boolean),
     toolbar: {
       zoomIn: true,
       zoomOut: true,
