@@ -23,13 +23,15 @@ function findEndOfCentralDirectory(view) {
  * @param {ArrayBuffer} buffer
  * @returns {Map<string, { method: number, raw: Uint8Array, size: number }>}
  */
-export function readZipEntries(buffer) {
+export function readZipEntries(buffer, maxEntries = Infinity) {
   const bytes = new Uint8Array(buffer)
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   const eocd = findEndOfCentralDirectory(view)
   if (eocd < 0) throw new Error('不是有效的 ZIP 压缩包')
 
   const entryCount = view.getUint16(eocd + 10, true)
+  if (entryCount === 0xFFFF) throw new Error('暂不支持 zip64 压缩包')
+  if (entryCount > maxEntries) throw new Error(`压缩包文件数量过多（上限 ${maxEntries} 个）`)
   let offset = view.getUint32(eocd + 16, true)
   if (!entryCount) throw new Error('压缩包是空的')
 
@@ -64,21 +66,47 @@ export function readZipEntries(buffer) {
   return entries
 }
 
-/** 解压单个条目（store 直接返回，deflate 交给浏览器原生解压流） */
-export async function zipEntryBytes(entry) {
+/** 解压单个条目（store 直接返回，deflate 交给浏览器原生解压流）；maxBytes 防止声明体积造假 */
+export async function zipEntryBytes(entry, maxBytes = 0) {
   if (!entry) throw new Error('压缩包条目不存在')
-  if (entry.method === 0) return entry.raw
+  const limit = Number(maxBytes) > 0 ? Number(maxBytes) : Infinity
+  if (entry.method === 0) {
+    if (entry.raw.byteLength > limit) throw new Error('压缩包条目超过大小上限')
+    return entry.raw
+  }
   if (entry.method !== 8) throw new Error(`暂不支持这种压缩方式（method ${entry.method}）`)
   if (typeof DecompressionStream === 'undefined') {
     throw new Error('当前浏览器不支持解压，请改用解压后的 .lang 文件导入')
   }
   const stream = new Blob([entry.raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))
-  return new Uint8Array(await new Response(stream).arrayBuffer())
+  const reader = stream.getReader()
+  const chunks = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > limit) throw new Error('压缩包条目超过大小上限')
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock?.()
+  }
+  if (!chunks.length) return new Uint8Array(0)
+  if (chunks.length === 1) return chunks[0]
+  const output = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    output.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return output
 }
 
 /** 解压并解码为文本 */
-export async function zipEntryText(entry) {
-  return decoder.decode(await zipEntryBytes(entry))
+export async function zipEntryText(entry, maxBytes = 0) {
+  return decoder.decode(await zipEntryBytes(entry, maxBytes))
 }
 
 /** 按路径后缀查找条目，可限定目录前缀；返回最浅的一层，避免嵌套备份目录抢先 */

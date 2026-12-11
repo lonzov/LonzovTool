@@ -1,0 +1,874 @@
+<script setup>
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { NCascader, NDrawer, NDrawerContent, NIcon, NInput, NPagination, NSkeleton, NTabPane, NTabs, useMessage } from 'naive-ui'
+import {
+  ArrowClockwise24Regular, ArrowImport24Regular, CloudArrowDown24Regular, Filter24Regular,
+  Info16Regular, Sparkle24Regular,
+} from '@vicons/fluent'
+import AppButton from '../ui/AppButton.vue'
+import RawJsonPluginCard from './RawJsonPluginCard.vue'
+import RawJsonPluginChangelogModal from './RawJsonPluginChangelogModal.vue'
+import { confirmDialog } from '../../composables/useConfirm.js'
+import { useMobileSheet } from '../../composables/useMobileSheet.js'
+import { compareVersions } from '../../utils/pluginRuntime.js'
+import { buildPluginZip, downloadBlob } from '../../utils/pluginZip.js'
+import {
+  pluginList, pluginTab, pluginDraft, pluginImportError, pluginInstalling, showPluginDrawer,
+  pluginStorageFallback, clearPluginDraft, closePluginDrawer, findInstalledPlugin, getPluginSource,
+  installPlugin, installSamplePlugin, openPluginRun, pluginIdentity, setPluginDraftFromFile,
+  setPluginEnabled, uninstallPlugin,
+} from '../../composables/useRawJsonPlugins.js'
+import {
+  checkMarketUpdates, fetchMarket, installMarketPlugin, loadMarketPage, MARKET_PAGE_SIZE, marketActionFor,
+  marketCategories, marketCategory, marketEntryForInstalled, marketError, marketItems, marketLoaded,
+  marketLoading, marketPage, marketQuery, marketTag, marketTags, marketTotal,
+  marketUpdates, openPluginSubmit, refreshMarket as refreshMarketVersion,
+} from '../../composables/useRawJsonPluginMarket.js'
+import { consoleFetch } from '../../console/consoleRequest.js'
+
+const props = defineProps({
+  /** 编辑器切成紧凑布局时，抽屉改为底部面板 */
+  compact: { type: Boolean, default: false },
+})
+
+const message = useMessage()
+const fileInput = ref(null)
+const dragActive = ref(false)
+const installingId = ref('')
+const checkingUpdates = ref(false)
+let dragDepth = 0
+
+const { sheetPlacement, sheetWidth, sheetHeight, sheetHeaderStyle, sheetStyle } = useMobileSheet(
+  () => props.compact,
+  {
+    width: 760,
+    placement: 'right',
+    desktopStyle: {
+      background: 'var(--background)',
+      border: '1px solid var(--border)',
+      boxShadow: 'var(--shadow-drawer)',
+      borderTopLeftRadius: 'var(--radius-2xl)',
+      borderBottomLeftRadius: 'var(--radius-2xl)',
+      overflow: 'hidden',
+    },
+  },
+)
+
+/** 草稿卡片和已安装卡片共用一套展示，补上包解析出的图标与体积 */
+const draftCard = computed(() => {
+  if (!pluginDraft.value) return null
+  return {
+    ...pluginDraft.value.manifest,
+    iconUrl: pluginDraft.value.iconUrl,
+    bytes: pluginDraft.value.bytes,
+  }
+})
+
+const marketCount = computed(() => marketTotal.value || marketItems.value.length)
+const hasActiveFilter = computed(() => Boolean(marketCategory.value || marketTag.value))
+const filterValue = computed(() => {
+  const values = []
+  if (marketCategory.value) values.push(`category:${marketCategory.value}`)
+  if (marketTag.value) values.push(`tag:${marketTag.value}`)
+  return values
+})
+
+const filterOptions = computed(() => [
+  {
+    label: '分类',
+    value: 'group-category',
+    children: [
+      { label: '全部分类', value: 'category:__all__' },
+      ...marketCategories.value.map(value => ({ label: value, value: `category:${value}` })),
+    ],
+  },
+  {
+    label: '标签',
+    value: 'group-tag',
+    children: [
+      { label: '全部标签', value: 'tag:__all__' },
+      ...marketTags.value.map(value => ({ label: value, value: `tag:${value}` })),
+    ],
+  },
+])
+let searchTimer = null
+
+function onSearchInput() {
+  clearTimeout(searchTimer)
+  marketPage.value = 1
+  marketLoading.value = true
+  searchTimer = setTimeout(() => loadMarketPage({ page: 1 }).catch(() => {}), 300)
+}
+
+function onFilterChange() {
+  marketPage.value = 1
+  loadMarketPage({ page: 1 }).catch(() => {})
+}
+
+function onFilterSelect(value) {
+  const values = Array.isArray(value) ? value.map(String) : []
+  const categoryAll = values.includes('category:__all__')
+  const tagAll = values.includes('tag:__all__')
+  const category = categoryAll
+    ? ''
+    : [...values].reverse().find(item => item.startsWith('category:'))?.slice('category:'.length) || ''
+  const tag = tagAll
+    ? ''
+    : [...values].reverse().find(item => item.startsWith('tag:'))?.slice('tag:'.length) || ''
+  const changed = marketCategory.value !== category || marketTag.value !== tag
+  marketCategory.value = category
+  marketTag.value = tag
+  if (changed) onFilterChange()
+}
+
+function onPageChange(page) {
+  marketPage.value = page
+  loadMarketPage({ page }).catch(() => {})
+}
+
+function marketKeyOf(plugin) {
+  return pluginIdentity(plugin)
+}
+
+/** 只有市场里找不到同名本地 id 的插件才算纯本地导入；旧安装记录没有 marketKey 时也能判断 */
+function isLocalImport(plugin) {
+  if (plugin.marketKey) return false
+  return !marketItems.value.some(item => item.plugin_id === plugin.id)
+}
+
+/** 已安装卡片补全市场作者信息；旧安装记录没有 marketKey 时按唯一同名回退 */
+function installedCard(plugin) {
+  const remote = marketEntryForInstalled(plugin)
+  if (!remote) return plugin
+  return {
+    ...plugin,
+    author: remote.author || plugin.author,
+    author_uid: remote.author_uid || plugin.author_uid,
+    tags: Array.isArray(plugin.tags) && plugin.tags.length ? plugin.tags : remote.tags,
+  }
+}
+
+function onShowChange(visible) {
+  if (!visible) {
+    closePluginDrawer()
+    return
+  }
+  // 打开时顺手刷一次市场：已安装卡片的新版本提示与发现页共用同一份数据
+  fetchMarket().catch(() => {})
+}
+
+watch(pluginTab, (tab) => {
+  if (tab === 'discover' && !marketLoaded.value) fetchMarket().catch(() => {})
+})
+
+onBeforeUnmount(() => clearTimeout(searchTimer))
+
+function pickFile() {
+  const input = fileInput.value
+  if (!input) return
+  input.value = ''
+  input.click()
+}
+
+async function onFileChange(event) {
+  const file = event.target.files?.[0]
+  if (file) await setPluginDraftFromFile(file)
+}
+
+/** 拖拽期间 dragenter/dragleave 会在子元素间交替触发，用深度计数避免高亮闪烁 */
+function hasFilePayload(event) {
+  return Array.from(event.dataTransfer?.types || []).includes('Files')
+}
+
+function onDragEnter(event) {
+  if (!hasFilePayload(event)) return
+  dragDepth += 1
+  dragActive.value = true
+}
+
+function onDragLeave(event) {
+  if (!hasFilePayload(event)) return
+  dragDepth = Math.max(0, dragDepth - 1)
+  if (dragDepth === 0) dragActive.value = false
+}
+
+async function onDrop(event) {
+  dragDepth = 0
+  dragActive.value = false
+  const file = event.dataTransfer?.files?.[0]
+  if (file) await setPluginDraftFromFile(file)
+}
+
+async function doInstall() {
+  const draft = pluginDraft.value
+  if (!draft) return
+  const existing = findInstalledPlugin(draft.manifest.id)
+  if (existing) {
+    const order = compareVersions(draft.manifest.version, existing.version)
+    const verb = order > 0 ? '升级' : order < 0 ? '降级' : '覆盖'
+    const confirmed = await confirmDialog({
+      title: `${verb}插件`,
+      message: `已安装「${existing.name}」v${existing.version}，将${verb}为 v${draft.manifest.version}。`,
+      confirmText: `${verb}安装`,
+      danger: true,
+    })
+    if (!confirmed) return
+  }
+  pluginInstalling.value = true
+  pluginImportError.value = ''
+  try {
+    const { meta } = await installPlugin(draft, { overwrite: true })
+    message.success(`已安装「${meta.name}」v${meta.version}`)
+    clearPluginDraft()
+    pluginTab.value = 'installed'
+  } catch (error) {
+    pluginImportError.value = error?.message || '安装失败'
+  } finally {
+    pluginInstalling.value = false
+  }
+}
+
+async function installSample() {
+  pluginInstalling.value = true
+  pluginImportError.value = ''
+  try {
+    const { meta } = await installSamplePlugin()
+    message.success(`已安装「${meta.name}」`)
+    pluginTab.value = 'installed'
+  } catch (error) {
+    pluginImportError.value = error?.message || '示例插件安装失败'
+  } finally {
+    pluginInstalling.value = false
+  }
+}
+
+async function doRemove(plugin) {
+  const confirmed = await confirmDialog({
+    title: '卸载插件',
+    message: `卸载「${plugin.name}」？卸载后已生成的内容不受影响。`,
+    confirmText: '卸载',
+    danger: true,
+  })
+  if (!confirmed) return
+  await uninstallPlugin(marketKeyOf(plugin))
+  message.success(`已卸载「${plugin.name}」`)
+}
+
+function runPlugin(plugin) {
+  // 运行弹窗是独立浮层，抽屉留在下面只会挡住结果；先收起再打开
+  closePluginDrawer()
+  openPluginRun({ pluginId: marketKeyOf(plugin) })
+}
+
+async function togglePlugin(plugin, enabled) {
+  await setPluginEnabled(marketKeyOf(plugin), enabled)
+}
+
+async function installFromMarket(item) {
+  installingId.value = item.plugin_key
+  try {
+    const { meta } = await installMarketPlugin(item)
+    message.success(`已安装「${meta.name}」v${meta.version}`)
+  } catch (error) {
+    message.error(error?.message || '安装失败，请稍后重试')
+  } finally {
+    installingId.value = ''
+  }
+}
+
+async function updateInstalledPlugin(plugin) {
+  const identity = marketKeyOf(plugin)
+  const remote = marketUpdates.value.get(identity)
+  if (!remote) return
+  const confirmed = await confirmDialog({
+    title: '更新插件',
+    message: `把「${plugin.name}」从 v${plugin.version} 更新到 v${remote.version}？`,
+    confirmText: '更新',
+  })
+  if (!confirmed) return
+  installingId.value = identity
+  try {
+    const { meta } = await installMarketPlugin(remote)
+    message.success(`已更新「${meta.name}」到 v${meta.version}`)
+  } catch (error) {
+    message.error(error?.message || '更新失败，请稍后重试')
+  } finally {
+    installingId.value = ''
+  }
+}
+
+async function refreshMarket() {
+  try {
+    const result = await refreshMarketVersion()
+    if (!result.changed) message.success('已是最新版本')
+  } catch (error) {
+    message.error(error?.message || '刷新失败，请稍后重试')
+  }
+}
+
+const showChangelogModal = ref(false)
+const changelogTarget = ref(null)
+
+function openChangelog(plugin) {
+  const remote = plugin.plugin_key ? plugin : marketUpdates.value.get(marketKeyOf(plugin))
+  if (!remote?.plugin_key) return
+  changelogTarget.value = {
+    pluginKey: remote.plugin_key,
+    version: remote.version,
+  }
+  showChangelogModal.value = true
+}
+
+async function downloadPlugin(plugin) {
+  try {
+    const identity = marketKeyOf(plugin)
+    const source = await getPluginSource(identity)
+    let changelog = plugin.changelog || ''
+    const changelogPath = plugin.changelogPath || ''
+    if (!changelog && changelogPath && plugin.marketKey) {
+      const [ownerUid, ...rest] = String(plugin.marketKey).split('/')
+      const localId = rest.join('/')
+      try {
+        const payload = await consoleFetch(
+          `/api/v1/plugins/${encodeURIComponent(ownerUid)}/${encodeURIComponent(localId)}/changelog`,
+        )
+        changelog = String(payload?.changelog || '')
+      } catch {
+        // 远端没有更新日志时下载包不包含它
+      }
+    }
+    const manifest = { ...plugin }
+    for (const key of [
+      'identity', 'marketKey', 'iconUrl', 'fileName', 'bytes', 'enabled', 'installedAt',
+      'changelog', 'changelogPath',
+    ]) {
+      delete manifest[key]
+    }
+    if (changelogPath && changelog) manifest.changelog = changelogPath
+    else delete manifest.changelog
+    const blob = buildPluginZip({ manifest, source, iconUrl: plugin.iconUrl, changelog })
+    downloadBlob(blob, `${plugin.id}-${plugin.version}.zip`)
+    message.success(`已下载「${plugin.name}」插件包`)
+  } catch (error) {
+    message.error(error?.message || '下载插件包失败，请稍后重试')
+  }
+}
+
+async function checkUpdates() {
+  checkingUpdates.value = true
+  try {
+    const count = await checkMarketUpdates()
+    message.success(count ? `发现 ${count} 个可更新插件` : '所有插件都是最新版本')
+  } catch (error) {
+    message.error(error?.message || '检查更新失败，请稍后重试')
+  } finally {
+    checkingUpdates.value = false
+  }
+}
+
+function submitPlugin(plugin) {
+  openPluginSubmit(plugin)
+}
+</script>
+
+<template>
+  <NDrawer
+    :show="showPluginDrawer"
+    :placement="sheetPlacement"
+    :width="sheetWidth"
+    :height="sheetHeight"
+    :style="sheetStyle"
+    @update:show="onShowChange"
+  >
+    <NDrawerContent :native-scrollbar="false" closable title="插件" :header-style="sheetHeaderStyle">
+      <NTabs v-model:value="pluginTab" type="line" animated class="plugin-tabs">
+        <NTabPane name="discover" tab="发现">
+          <div class="plugin-section">
+            <div class="plugin-tab-head">
+              <span class="plugin-tab-count">
+                {{ marketLoading ? '正在加载…' : `${marketCount} 个已上架插件` }}
+              </span>
+              <AppButton
+                variant="text"
+                size="xs"
+                :icon="ArrowClockwise24Regular"
+                :loading="marketLoading"
+                @click="refreshMarket"
+              >
+                刷新
+              </AppButton>
+            </div>
+
+            <div class="plugin-filters">
+              <NInput
+                v-model:value="marketQuery"
+                class="plugin-search"
+                size="small"
+                clearable
+                placeholder="搜索插件名称、简介或作者"
+                aria-label="搜索插件"
+                @update:value="onSearchInput"
+              />
+              <div class="plugin-filter-control">
+                <AppButton
+                  class="plugin-filter-button"
+                  :class="{ 'plugin-filter-button--active': hasActiveFilter }"
+                  variant="outline"
+                  size="sm"
+                  icon-only
+                  :icon="Filter24Regular"
+                  label="筛选插件"
+                  aria-hidden="true"
+                  tabindex="-1"
+                />
+                <NCascader
+                  class="plugin-filter-cascader"
+                  :value="filterValue"
+                  :options="filterOptions"
+                  :menu-props="{ class: 'plugin-filter-menu' }"
+                  placement="bottom-end"
+                  multiple
+                  check-strategy="child"
+                  size="small"
+                  aria-label="筛选插件"
+                  @update:value="onFilterSelect"
+                />
+              </div>
+            </div>
+
+            <p v-if="marketError" class="plugin-note">{{ marketError }}</p>
+
+            <div v-if="marketLoading" class="plugin-grid" aria-busy="true" aria-label="正在加载插件">
+              <article v-for="n in MARKET_PAGE_SIZE" :key="n" class="plugin-skeleton" aria-hidden="true">
+                <div class="plugin-skeleton-head">
+                  <NSkeleton width="34px" height="34px" :style="{ borderRadius: 'var(--radius-md)' }" />
+                  <div class="plugin-skeleton-ident">
+                    <NSkeleton text width="62%" />
+                    <NSkeleton text width="84%" />
+                  </div>
+                  <NSkeleton width="25px" height="25px" :style="{ borderRadius: 'var(--radius-sm)' }" />
+                </div>
+                <div class="plugin-skeleton-desc">
+                  <NSkeleton text width="92%" />
+                </div>
+                <div class="plugin-skeleton-tags">
+                  <NSkeleton text width="52px" />
+                  <NSkeleton text width="42px" />
+                  <NSkeleton text width="48px" />
+                </div>
+              </article>
+            </div>
+            <div v-else-if="!marketLoaded || marketCount === 0" class="plugin-empty">
+              <span class="plugin-empty-icon">
+                <NIcon :component="Sparkle24Regular" :size="22" />
+              </span>
+              <p class="plugin-empty-title">
+                {{ marketLoaded ? (marketQuery || marketCategory || marketTag ? '没有符合条件的插件' : '市场上还没有插件') : '暂时无法加载插件市场' }}
+              </p>
+              <p class="plugin-empty-desc">
+                {{ marketQuery || marketCategory || marketTag
+                  ? '换个关键词或筛选条件再试。'
+                  : '市场内容由登录账号提交、经审核后上架。可以在已安装插件的卡片菜单里「提交到市场」。' }}
+              </p>
+            </div>
+            <div v-else class="plugin-grid">
+              <RawJsonPluginCard
+                v-for="item in marketItems"
+                :key="item.plugin_key"
+                :plugin="item"
+                mode="market"
+                :market-action="marketActionFor(item)"
+                :busy="installingId === item.plugin_key"
+                :show-changelog="marketActionFor(item) === 'update' && item.has_changelog"
+                @primary="installFromMarket(item)"
+                @changelog="openChangelog(item)"
+              />
+            </div>
+
+            <NPagination
+              v-if="marketTotal > MARKET_PAGE_SIZE"
+              class="plugin-pagination"
+              :page="marketPage"
+              :page-size="MARKET_PAGE_SIZE"
+              :item-count="marketTotal"
+              :page-slot="5"
+              size="small"
+              @update:page="onPageChange"
+            />
+          </div>
+        </NTabPane>
+
+        <NTabPane name="import" tab="导入">
+          <div class="plugin-section" @dragover.prevent @drop.prevent>
+            <input
+              ref="fileInput"
+              class="plugin-file-input"
+              type="file"
+              accept=".zip,.js,application/zip,text/javascript"
+              @change="onFileChange"
+            />
+
+            <div
+              class="plugin-import-drop"
+              :class="{ 'plugin-import-drop--active': dragActive }"
+              @dragenter.prevent="onDragEnter"
+              @dragover.prevent
+              @dragleave.prevent="onDragLeave"
+              @drop.prevent="onDrop"
+            >
+              <RawJsonPluginCard
+                v-if="draftCard"
+                :plugin="draftCard"
+                mode="draft"
+                :busy="pluginInstalling"
+                @primary="doInstall"
+              />
+              <button v-else type="button" class="plugin-drop" @click="pickFile">
+                <NIcon :component="ArrowImport24Regular" :size="18" />
+                <span class="plugin-drop-title">选择插件文件</span>
+                <span class="plugin-drop-hint">支持 .zip（manifest.json + 入口脚本）或单文件 .js</span>
+              </button>
+              <div v-if="dragActive" class="plugin-drop-overlay" aria-hidden="true">
+                <NIcon :component="ArrowImport24Regular" :size="18" />
+                <span class="plugin-drop-title">松开以导入插件文件</span>
+                <span class="plugin-drop-hint">支持 .zip 或单文件 .js</span>
+              </div>
+            </div>
+
+            <div v-if="draftCard" class="plugin-draft-meta">
+              <span class="plugin-draft-file">{{ pluginDraft?.fileName }}</span>
+              <span v-if="pluginDraft?.manifest.fields.length" class="plugin-draft-count">
+                {{ pluginDraft.manifest.fields.length }} 个参数
+              </span>
+              <button type="button" class="plugin-link" @click="clearPluginDraft">移除</button>
+            </div>
+
+            <p v-if="pluginImportError" class="plugin-error">{{ pluginImportError }}</p>
+
+            <div class="plugin-notice">
+              <NIcon :component="Info16Regular" :size="14" class="plugin-notice-icon" />
+              <span>插件在独立线程中运行，无法操作页面或读取编辑器数据；仍请只安装可信来源的插件。</span>
+            </div>
+
+            <p class="plugin-hint">
+              没有现成插件？<button type="button" class="plugin-link" @click="installSample">安装示例插件</button>
+            </p>
+            <p class="plugin-hint">
+              第一次写插件？先看
+              <a class="plugin-link" href="/docs/plugin-dev" target="_blank" rel="noopener">插件开发文档</a>
+            </p>
+          </div>
+        </NTabPane>
+
+        <NTabPane name="installed" :tab="`已安装（${pluginList.length}）`">
+          <div class="plugin-section">
+            <div class="plugin-tab-head">
+              <span class="plugin-tab-count">
+                {{ pluginList.length ? `共 ${pluginList.length} 个插件` : '尚未安装插件' }}
+              </span>
+              <AppButton
+                variant="text"
+                size="xs"
+                :icon="CloudArrowDown24Regular"
+                :loading="checkingUpdates"
+                @click="checkUpdates"
+              >
+                检查更新
+              </AppButton>
+            </div>
+
+            <div v-if="!pluginList.length" class="plugin-empty">
+              <span class="plugin-empty-icon">
+                <NIcon :component="ArrowImport24Regular" :size="22" />
+              </span>
+              <p class="plugin-empty-title">还没有安装插件</p>
+              <p class="plugin-empty-desc">从发现页或本地插件包安装，之后就能在文本元素编辑器里调用。</p>
+              <AppButton variant="outline" size="sm" @click="pluginTab = 'import'">
+                导入插件包
+              </AppButton>
+            </div>
+
+            <div v-else class="plugin-grid">
+              <RawJsonPluginCard
+                v-for="plugin in pluginList"
+                :key="pluginIdentity(plugin)"
+                :plugin="installedCard(plugin)"
+                :enabled="plugin.enabled !== false"
+                :has-update="marketUpdates.has(pluginIdentity(plugin))"
+                :local-import="marketLoaded && isLocalImport(plugin)"
+                :show-changelog="marketUpdates.has(pluginIdentity(plugin)) && Boolean(marketUpdates.get(pluginIdentity(plugin))?.has_changelog)"
+                :busy="installingId === pluginIdentity(plugin)"
+                @run="runPlugin(plugin)"
+                @update="updateInstalledPlugin(plugin)"
+                @download="downloadPlugin(plugin)"
+                @changelog="openChangelog(plugin)"
+                @submit="submitPlugin(plugin)"
+                @remove="doRemove(plugin)"
+                @toggle="value => togglePlugin(plugin, value)"
+              />
+            </div>
+
+            <p v-if="pluginStorageFallback" class="plugin-note">
+              当前浏览器不支持复杂存储，插件已降级到小容量的普通存储，建议更换为标准浏览器
+            </p>
+          </div>
+        </NTabPane>
+      </NTabs>
+    </NDrawerContent>
+  </NDrawer>
+
+  <RawJsonPluginChangelogModal
+    v-model:show="showChangelogModal"
+    :plugin-key="changelogTarget?.pluginKey || ''"
+    :version="changelogTarget?.version || ''"
+  />
+</template>
+
+<style scoped>
+.plugin-tabs :deep(.n-tab-pane) { padding-top: 18px; }
+.plugin-tabs :deep(.n-tabs-nav) { margin: 0 24px; }
+.plugin-file-input { display: none; }
+
+.plugin-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 0 24px 24px;
+}
+
+.plugin-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.plugin-search {
+  flex: 1;
+  min-width: 0;
+  border-radius: var(--radius-sm);
+}
+.plugin-search :deep(.n-input__border),
+.plugin-search :deep(.n-input__state-border) {
+  border-radius: var(--radius-sm);
+}
+.plugin-filter-control {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.plugin-filter-cascader {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  opacity: 0;
+}
+.plugin-filter-cascader :deep(.n-base-selection) {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+/* NCascader 的列宽由组件内部固定变量提供，主题层没有对应 token；覆盖列宽让菜单跟随文本长度 */
+:global(.plugin-filter-menu .n-cascader-submenu),
+:global(.plugin-filter-menu .n-cascader-submenu--virtual) {
+  width: max-content !important;
+  min-width: 0 !important;
+}
+:global(.plugin-filter-menu .n-cascader-option) {
+  width: max-content !important;
+  min-width: 0 !important;
+}
+.plugin-filter-button {
+  flex-shrink: 0;
+  border-radius: var(--radius-sm);
+  pointer-events: none;
+}
+.plugin-filter-button.plugin-filter-button--active {
+  color: var(--foreground);
+  border-color: var(--border-strong);
+  background: var(--accent);
+}
+.plugin-pagination { justify-content: center; margin-top: 4px; }
+
+/* 拖入区：虚线框 + 两行文案，和语言包导入同一套观感 */
+.plugin-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 168px;
+  padding: 20px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--muted-foreground);
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+.plugin-drop:hover {
+  border-color: var(--muted-foreground);
+  background: var(--muted);
+  color: var(--foreground);
+}
+.plugin-drop-title { font-size: 13px; font-weight: 500; color: var(--foreground); transition: color 0.4s ease; }
+.plugin-drop-hint { font-size: 12px; }
+
+.plugin-import-drop { position: relative; }
+/* 覆盖在拖入区或草稿卡片上的投放提示，拖拽时尺寸不变 */
+.plugin-drop-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px dashed var(--muted-foreground);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+  color: var(--muted-foreground);
+  pointer-events: none;
+  transition: background-color 0.4s ease, border-color 0.4s ease, color 0.4s ease;
+}
+
+.plugin-draft-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  transition: color 0.4s ease;
+}
+.plugin-draft-file { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.plugin-draft-count { flex-shrink: 0; }
+
+.plugin-link {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-family: inherit;
+  font-size: inherit;
+  color: var(--foreground);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.plugin-link:hover { color: var(--muted-foreground); }
+
+.plugin-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--muted-foreground);
+  transition: background-color 0.4s ease, border-color 0.4s ease, color 0.4s ease;
+}
+.plugin-notice-icon { flex-shrink: 0; margin-top: 1px; }
+
+.plugin-hint { margin: 0; font-size: 12px; color: var(--muted-foreground); transition: color 0.4s ease; }
+
+.plugin-error {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--muted);
+  font-size: 12px;
+  color: var(--destructive);
+  white-space: pre-line;
+  word-break: break-all;
+  transition: background-color 0.4s ease, border-color 0.4s ease, color 0.4s ease;
+}
+
+.plugin-tab-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.plugin-tab-count { font-size: 12px; color: var(--muted-foreground); transition: color 0.4s ease; }
+
+.plugin-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.plugin-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+  pointer-events: none;
+}
+.plugin-skeleton-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+.plugin-skeleton-head > :last-child {
+  margin-left: auto;
+}
+.plugin-skeleton-ident {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  padding-top: 1px;
+}
+.plugin-skeleton-ident .n-skeleton { height: 16px; }
+.plugin-skeleton-desc { min-height: 34px; }
+.plugin-skeleton-tags {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+}
+@media (width <= 640px) {
+  .plugin-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+.plugin-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 42px 24px;
+  text-align: center;
+}
+.plugin-empty-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 4px;
+  border-radius: var(--radius-full);
+  corner-shape: round;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  transition: background-color 0.4s ease, color 0.4s ease;
+}
+.plugin-empty-title { margin: 0; font-size: 14px; font-weight: 600; color: var(--foreground); transition: color 0.4s ease; }
+.plugin-empty-desc {
+  margin: 0 0 6px;
+  max-width: 320px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--muted-foreground);
+  transition: color 0.4s ease;
+}
+
+.plugin-note { margin: 0; font-size: 12px; line-height: 1.5; color: var(--muted-foreground); transition: color 0.4s ease; }
+</style>

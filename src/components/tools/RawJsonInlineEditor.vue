@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { NInput, NSelect } from 'naive-ui'
 import {
-  Add16Filled, ArrowDown24Regular, ArrowUp24Regular, Color24Regular, Delete24Regular,
+  Add16Filled, ArrowDown24Regular, ArrowUp24Regular, Color24Regular, Delete24Regular, PuzzlePiece24Regular,
 } from '@vicons/fluent'
 import AppButton from '../ui/AppButton.vue'
 import {
@@ -10,6 +10,7 @@ import {
   lastAddedEl, validationResult,
   openColorTable, processEscapes, resetElementType, touchInline,
 } from '../../composables/useRawJsonEditor.js'
+import { openPluginRun } from '../../composables/useRawJsonPlugins.js'
 import { reduceMotion } from '../../composables/useMotion.js'
 import {
   HEIGHT_EASE, HEIGHT_MS, animateRowIn, animateRowOut, createRowSwap, nextFrames,
@@ -94,6 +95,12 @@ function changeType(next) {
   resetElementType(props.el, next)
   syncTextDraft()
   nextTick(focusPrimary)
+}
+
+/** 插件入口只对顶层文本元素开放：生成结果要么改写这段文本，要么替换这个元素 */
+function openPluginsHere() {
+  if (elIndex.value < 0) return
+  openPluginRun({ targetIdx: elIndex.value, text: props.el.text })
 }
 
 function focusPrimary() {
@@ -325,15 +332,26 @@ onBeforeUnmount(() => {
         class="rj-edit-type"
         @update:value="changeType"
       />
-      <AppButton
-        v-if="type === 'text'"
-        variant="text"
-        size="xs"
-        :icon="Color24Regular"
-        @click="openColorTable"
-      >
-        颜色表
-      </AppButton>
+      <div class="rj-edit-tools">
+        <AppButton
+          v-if="type === 'text'"
+          variant="text"
+          size="xs"
+          :icon="Color24Regular"
+          @click="openColorTable"
+        >
+          颜色表
+        </AppButton>
+        <AppButton
+          v-if="type === 'text' && depth === 0 && elIndex >= 0"
+          variant="text"
+          size="xs"
+          :icon="PuzzlePiece24Regular"
+          @click="openPluginsHere"
+        >
+          插件
+        </AppButton>
+      </div>
     </div>
 
     <!-- 文本：按转义序列编辑（\n 换行），嵌套元素与顶层、弹窗保持同一套约定 -->
@@ -559,6 +577,7 @@ onBeforeUnmount(() => {
   gap: 8px;
 }
 .rj-edit-type { width: 108px; flex-shrink: 0; }
+.rj-edit-tools { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
 
 .rj-edit-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .rj-edit-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }

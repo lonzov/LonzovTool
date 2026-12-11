@@ -1,15 +1,22 @@
 <script setup>
 import { RouterLink } from 'vue-router'
 import { NDrawer, NDrawerContent } from 'naive-ui'
-import { BookOpen48Regular, Delete24Regular } from '@vicons/fluent'
+import { BookOpen48Regular, Delete24Regular, PuzzlePiece24Regular } from '@vicons/fluent'
 import AppButton from '../ui/AppButton.vue'
 import RawJsonConfigCard from './RawJsonConfigCard.vue'
 import { clearAll, loadExample } from '../../composables/useRawJsonEditor.js'
+import { openPluginDrawer } from '../../composables/useRawJsonPlugins.js'
 
 defineProps({
   show: { type: Boolean, default: false },
 })
 const emit = defineEmits(['update:show'])
+
+/** 插件是独立抽屉，先收起设置再打开，避免两层抽屉叠在一起 */
+function openPlugins() {
+  emit('update:show', false)
+  openPluginDrawer('installed')
+}
 </script>
 
 <template>
@@ -62,6 +69,22 @@ const emit = defineEmits(['update:show'])
               清空元素
             </AppButton>
           </div>
+        </section>
+
+        <div class="rj-divider" aria-hidden="true" />
+
+        <section class="rj-section">
+          <h2 class="rj-section-title">扩展</h2>
+          <AppButton
+            variant="outline"
+            shape="rect"
+            size="sm"
+            block
+            :icon="PuzzlePiece24Regular"
+            @click="openPlugins"
+          >
+            插件
+          </AppButton>
         </section>
 
         <p class="rj-about">

@@ -32,7 +32,7 @@ export async function parseImport() {
   try {
     if (!text) throw new Error('请输入选择器参数文本')
 
-    const match = text.match(/^@([sapre])\s*\[(.+)\]$/s)
+    const match = text.match(/^@([sapren])\s*\[(.+)\]$/s)
     if (!match) throw new Error('格式错误：需要 @选择器[参数...] 格式')
 
     const selType = '@' + match[1]

@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch, nextTick } from 'vue'
 import { NSelect } from 'naive-ui'
-import { Delete24Regular, ArrowUp24Regular, ArrowDown24Regular, Add24Regular, Edit24Filled } from '@vicons/fluent'
+import { Delete24Regular, ArrowUp24Regular, ArrowDown24Regular, Add24Regular, Edit24Filled, PuzzlePiece24Regular } from '@vicons/fluent'
 import AppButton from '../ui/AppButton.vue'
 import AppModal from '../ui/AppModal.vue'
 import { animateRowIn, animateRowOut, createRowSwap } from '../../utils/listMotion.js'
@@ -17,8 +17,9 @@ import {
   addNestedWithParam, removeNestedWithParam,
   withParamConfirmIdx, withElConfirmIdx, nestedWithParamConfirmIdx,
   getElTypeClass, getElTypeLabel, getElPreviewText, getElementKey,
-  buildEditElement, validateElement,
+  buildEditElement, validateElement, processEscapes,
 } from '../../composables/useRawJsonEditor.js'
+import { openPluginRun } from '../../composables/useRawJsonPlugins.js'
 
 /** 弹窗内对草稿值即时校验：失焦后标红，保存前就能看到哪一项不合规 */
 const touchedFields = ref(new Set())
@@ -109,6 +110,19 @@ function onModalClose() {
     cancelNestedEdit()
     return false
   }
+}
+
+/**
+ * 紧凑布局的插件入口：单段文本结果先填回表单，用户还能继续手改；
+ * 多元素结果没有表单位可放，由运行弹窗直接写进文档。
+ * 只有编辑已有元素时才有替换目标，新增按追加处理。
+ */
+function openPluginsForDraft() {
+  openPluginRun({
+    targetIdx: editIdx.value,
+    text: processEscapes(formText.value),
+    draft: true,
+  })
 }
 
 /**
@@ -288,7 +302,17 @@ function resetWrapStyle(el) {
 
         <!-- text 表单 -->
         <div v-if="editType === 'text'" class="edit-field">
-          <label class="edit-label">内容</label>
+          <div class="edit-field-head">
+            <label class="edit-label">内容</label>
+            <AppButton
+              variant="text"
+              size="xs"
+              :icon="PuzzlePiece24Regular"
+              @click="openPluginsForDraft"
+            >
+              插件
+            </AppButton>
+          </div>
           <textarea
             v-model="formText"
             class="edit-textarea"
@@ -465,6 +489,12 @@ function resetWrapStyle(el) {
 html[data-motion='reduced'] .edit-form-wrap { transition: none !important; }
 .edit-form { display: flex; flex-direction: column; gap: 16px; }
 .edit-field { display: flex; flex-direction: column; gap: 4px; }
+.edit-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
 .edit-error {
   margin: 0;
   font-size: 12px;

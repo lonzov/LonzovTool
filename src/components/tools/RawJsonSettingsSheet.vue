@@ -1,9 +1,10 @@
 <script setup>
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import { NIcon, NDrawer, NDrawerContent } from 'naive-ui'
-import { ArrowImport24Regular, LocalLanguage24Regular, Delete24Regular } from '@vicons/fluent'
+import { ArrowImport24Regular, LocalLanguage24Regular, Delete24Regular, PuzzlePiece24Regular } from '@vicons/fluent'
 import { openImport, clearAll } from '../../composables/useRawJsonEditor.js'
 import { openLangModal } from '../../composables/useRawJsonLang.js'
+import { openPluginDrawer } from '../../composables/useRawJsonPlugins.js'
 import { renderMode, RENDER_MODE_OPTIONS } from '../../composables/useRawJsonRenderMode.js'
 import RawJsonCommandCard from './RawJsonCommandCard.vue'
 import RawJsonConfigCard from './RawJsonConfigCard.vue'
@@ -127,6 +128,10 @@ function openTool(fn) {
           <button class="sheet-action" @click="openTool(openLangModal)">
             <NIcon :component="LocalLanguage24Regular" :size="14" />
             <span>语言包</span>
+          </button>
+          <button class="sheet-action" @click="openTool(() => openPluginDrawer('installed'))">
+            <NIcon :component="PuzzlePiece24Regular" :size="14" />
+            <span>插件</span>
           </button>
           <button class="sheet-action" @click="openTool(clearAll)">
             <NIcon :component="Delete24Regular" :size="14" />

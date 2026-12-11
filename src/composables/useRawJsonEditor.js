@@ -331,7 +331,7 @@ export function validateElement(el) {
     else if (el.text === '') errors.push({ field: 'text', msg: '文本不能为空' })
   } else if (el.selector !== undefined) {
     if (typeof el.selector !== 'string') errors.push({ field: 'selector', msg: '选择器必须是字符串' })
-    else if (!el.selector.match(/^@[sarpaer](\[.*\])?$/)) errors.push({ field: 'selector', msg: '选择器需形如 @p 或 @a[...]' })
+    else if (!el.selector.startsWith('@')) errors.push({ field: 'selector', msg: '选择器需要以 @ 开头' })
   } else if (el.score !== undefined) {
     if (!el.score || typeof el.score !== 'object') {
       errors.push({ field: 'score', msg: '记分板必须是对象' })

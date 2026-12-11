@@ -9,6 +9,10 @@ import '../../vendor/mcfc/mcfc.css'
 defineProps({
   /** 容器是 flex 列时吃掉剩余高度（紧凑布局的大预览区），否则按内容撑高 */
   fill: { type: Boolean, default: false },
+  /** 外部传入的 HTML（插件生成预览等）；不传时渲染编辑器主预览 */
+  html: { type: String, default: null },
+  /** 是否显示缩放入口；嵌在弹窗里的小预览一般关掉 */
+  zoomable: { type: Boolean, default: true },
 })
 
 const ZOOM_STEP = 0.1
@@ -194,13 +198,13 @@ onBeforeUnmount(() => {
         class="preview-content mcfc"
         :class="{ 'preview-content--instant': pinching }"
         :style="{ transform: `scale(${zoom})` }"
-        v-html="previewHtml"
+        v-html="html === null ? previewHtml : html"
       />
       <span ref="tailRef" class="preview-tail" aria-hidden="true" />
     </div>
     <AppScrollbar ref="scrollbarRef" :target="boxRef" horizontal :inset="3" :edge="8" />
 
-    <div class="preview-zoom">
+    <div v-if="zoomable" class="preview-zoom">
       <button
         class="preview-zoom-btn"
         :disabled="zoom >= ZOOM_MAX"

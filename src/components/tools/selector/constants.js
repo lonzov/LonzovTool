@@ -8,6 +8,7 @@ export const SELECTOR_OPTIONS = [
   { label: '@p (最近玩家)', value: '@p' },
   { label: '@r (随机玩家)', value: '@r' },
   { label: '@s (执行者)', value: '@s' },
+  { label: '@n (最近实体)', value: '@n' },
 ]
 
 // ========== 参数种类定义 ==========
