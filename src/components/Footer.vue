@@ -44,16 +44,16 @@
           <ul class="footer-list">
             <li><a href="/docs/" @click.prevent="$router.push('/docs/faq')">常见问题</a></li>
             <li><a href="/docs/promotion/" @click.prevent="$router.push('/docs/promotion/')">推广合作</a></li>
-            <li><a href="https://stats.uptimerobot.com/E0cvH6yiGq" target="_blank" rel="noopener noreferrer">站点监控</a></li>
+            <li><a href="https://status.lonzov.top/status/lonzovtool" target="_blank" rel="noopener noreferrer">服务状态</a></li>
+            <li><a href="/docs/terms/" @click.prevent="$router.push('/docs/terms/')">用户协议</a></li>
             <li><a href="/docs/privacy/" @click.prevent="$router.push('/docs/privacy/')">隐私政策</a></li>
             <li><a href="/docs/third-party/" @click.prevent="$router.push('/docs/third-party/')">开源声明</a></li>
-            <li><a href="#" @click.prevent="handleUpdateCookie">隐私偏好</a></li>
           </ul>
         </div>
         <div class="footer-section">
           <h3 class="footer-title">联系我们</h3>
           <ul class="footer-list">
-            <li><a href="mailto:i@lonzov.top" target="_blank" rel="noopener noreferrer">邮件</a></li>
+            <li><a href="mailto:feedback@lonzov.top" target="_blank" rel="noopener noreferrer">邮件</a></li>
             <li><a href="https://qm.qq.com/q/3EGIb5POqk" target="_blank" rel="noopener noreferrer">QQ 群</a></li>
             <li><a href="https://github.com/lonzov/lonzovtool/" target="_blank" rel="noopener" referrerpolicy="origin">GitHub</a></li>
           </ul>

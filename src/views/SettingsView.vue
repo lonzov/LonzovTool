@@ -199,7 +199,9 @@ function onDragDelayBlur() {
 const DOC_LINKS = [
   { label: '常见问题', desc: '使用相关的常见问题与解决方案', path: '/docs/faq/' },
   { label: '开发文档', desc: '面向第三方开发者的接口与参数说明', path: '/docs/dev/' },
+  { label: '插件开发文档', desc: '从 Hello World 到上架市场，按步骤写第一个插件', path: '/docs/plugin-dev/' },
   { label: '推广合作', path: '/docs/promotion/' },
+  { label: '用户协议', path: '/docs/terms/' },
   { label: '隐私政策', path: '/docs/privacy/' },
   { label: '开源软件声明', path: '/docs/third-party/' },
 ]

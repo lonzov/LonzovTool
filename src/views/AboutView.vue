@@ -705,7 +705,7 @@ onMounted(() => {
         </div>
         <div class="channels" v-reveal="2">
           <span>其它方式:</span>
-          <a href="mailto:i@lonzov.top">邮件</a>
+          <a href="mailto:feedback@lonzov.top">邮件</a>
           <a href="https://qm.qq.com/q/hjTqUyIKEo" target="_blank" rel="noopener noreferrer">QQ 群 587984701</a>
         </div>
       </div>

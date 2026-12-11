@@ -135,6 +135,7 @@ if (typeof document !== 'undefined') {
   position: relative;
   border-radius: var(--radius);
   width: 260px;
+  max-width: 100%;
   background: var(--muted);
   box-shadow: none;
   transition: background-color 0.4s ease, box-shadow 0.4s ease;
@@ -226,8 +227,8 @@ if (typeof document !== 'undefined') {
 
 /* 收款码图片 */
 .donate-qr-wrapper {
-  width: 220px;
-  height: 220px;
+  width: min(220px, 100%);
+  aspect-ratio: 1;
   border-radius: var(--radius-md);
   overflow: hidden;
   background: var(--muted);
@@ -246,7 +247,7 @@ if (typeof document !== 'undefined') {
 /* 爱发电按钮 */
 .donate-afdian-btn {
   position: relative;
-  width: 220px;
+  width: min(220px, 100%);
   box-sizing: border-box;
   display: flex;
   align-items: center;
@@ -288,11 +289,6 @@ if (typeof document !== 'undefined') {
   right: auto;
   opacity: 0.6;
   pointer-events: none;
-}
-
-/* 隐藏 markdown 下划线的 ::after */
-.donate-afdian-btn::after {
-  display: none !important;
 }
 
 .donate-afdian-btn:hover {
@@ -341,21 +337,4 @@ if (typeof document !== 'undefined') {
   border: 1px solid var(--border);
 }
 
-</style>
-
-<style>
-/* 覆盖 md-content 对爱发电按钮的下划线 ::before 样式（保留扫光动画） */
-.md-content .donate-afdian-btn::before {
-  background-image: linear-gradient(
-    120deg,
-    rgba(255, 255, 255, 0) 30%,
-    rgba(255, 255, 255, 0.8),
-    rgba(255, 255, 255, 0) 70%
-  ) !important;
-  background-repeat: no-repeat !important;
-  background-size: auto !important;
-  bottom: auto !important;
-  height: 100% !important;
-  width: 100px !important;
-}
 </style>
