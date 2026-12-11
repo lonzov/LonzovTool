@@ -15,7 +15,8 @@ function extractMapKeys(content, mapName) {
   const match = content.match(re)
   if (!match) return []
   const keys = []
-  const keyRe = /^\s{2}(?:'([\w-]+)'|"([\w-]+)"|(\w+)):\s*\{/gm
+  // 文档页的 key 可能带斜杠（插件开发文档的子页），路径片段本身就是 URL 的一部分
+  const keyRe = /^\s{2}(?:'([\w/-]+)'|"([\w/-]+)"|(\w+)):\s*\{/gm
   let m
   while ((m = keyRe.exec(match[1]))) {
     keys.push(m[1] || m[2] || m[3])

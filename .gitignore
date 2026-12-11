@@ -54,3 +54,5 @@ public/fonts/*.tmp
 # 访客提交的图标由后端提供，不进前端仓库
 public/uploads/submissions/
 .dsh-tmp/*
+/public/agent/
+/public/llms.txt

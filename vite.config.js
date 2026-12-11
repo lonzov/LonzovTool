@@ -1,3 +1,5 @@
+import { execSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath, URL } from 'node:url'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
@@ -31,8 +33,48 @@ function injectThemeTokens() {
   }
 }
 
-/* 构建时剔除 contributors.json 中的 qq 隐私字段，并压缩为单行 */
-function stripContributorQQ() {
+/**
+ * 错误上报的 release 标识：有 git 时用提交号，构建环境没有 git 时退回 package.json 版本。
+ * Umami 的错误追踪按 release 过滤，用来判断"哪个版本开始报错、修复后是否消失"。
+ */
+function appRelease() {
+  try {
+    const sha = execSync('git rev-parse --short HEAD', {
+      cwd: fileURLToPath(new URL('.', import.meta.url)),
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+      .toString()
+      .trim()
+    if (sha) return `web@${sha}`
+  } catch {
+    // 没有 git 的构建环境继续走版本号
+  }
+  try {
+    const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
+    return `web@${pkg.version || 'unknown'}`
+  } catch {
+    return 'web@unknown'
+  }
+}
+
+/* 把构建版本与运行环境换进 index.html 的 Umami 脚本属性 */
+function injectErrorContext({ release }) {
+  let environment = 'production'
+  return {
+    name: 'inject-error-context',
+    configResolved(config) {
+      // 开发服务器上报 environment=development，避免本地错误混进生产问题列表
+      environment = config.command === 'serve' ? 'development' : 'production'
+    },
+    transformIndexHtml(html) {
+      return html
+        .replaceAll('__APP_RELEASE__', release)
+        .replaceAll('__APP_ENV__', environment)
+    },
+  }
+}
+
+/* 构建时剔除 contributors.json 中的 qq 隐私字段，并压缩为单行 */function stripContributorQQ() {
   return {
     name: 'strip-contributor-qq',
     enforce: 'post',
@@ -61,6 +103,7 @@ function stripContributorQQ() {
 export default defineConfig({
   plugins: [
     injectThemeTokens(),
+    injectErrorContext({ release: appRelease() }),
     vue(),
     vueDevTools(),
     stripContributorQQ(),
@@ -90,8 +133,8 @@ export default defineConfig({
   },
   ssgOptions: {
     dirStyle: 'nested',
-    // 控制台与开发者选项不参与预渲染：前者是登录后才用的管理界面，后者是排障页，
-    // 静态 HTML 都没有意义，也不该被收录（robots.txt 另见 scripts/generate-seo.js 的 DISALLOW_PATHS）。
+    // 控制台、账号中心与开发者选项不参与预渲染：前者是登录后才用的管理界面，
+    // 后者是排障页，静态 HTML 都没有意义，也不该被收录（robots.txt 另见 scripts/generate-seo.js 的 DISALLOW_PATHS）。
     // 入参是路径字符串数组，且本回调会覆盖 vite-ssg 的默认过滤，故须自行剔除动态路径。
     includedRoutes: (paths) =>
       paths.filter(
@@ -99,6 +142,10 @@ export default defineConfig({
           !path.includes(':') &&
           !path.includes('*') &&
           !path.startsWith('/console') &&
+          !path.startsWith('/account') &&
+          !path.startsWith('/login') &&
+          !path.startsWith('/register') &&
+          !path.startsWith('/forgot') &&
           !path.startsWith('/dev'),
       ),
     /**
