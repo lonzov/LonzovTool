@@ -202,6 +202,7 @@ src:
     useRawJsonRenderMode.js: T显编辑器渲染模式（游戏 / JSON）状态与 localStorage 持久化（模块级单例）
     useClientOutdated.js: 接口代次淘汰的识别与处置，提示当前页面过期并触发一次更新检查（不强制刷新）
     useResendCountdown.js: 邮件验证码重发的 60 秒冷却倒计时，登录两步验证、账号页开关与注册发码共用
+    useSectionSignShortcut.js: 全站快捷键 Ctrl+; 在光标处插入 §，覆盖输入框、文本域与可编辑区
     useSiteData.js: 站点动态数据的唯一入口，构建期快照 ref、卡片反查/域名白名单派生函数与运行时低频同步；同步可取消并识别 410 与 min_supported
     useSidebarSection.js: 侧边栏分类栏的动态内容注册表，页面模块挂载期接管分类栏，未接管时回落首页分类
     useSidebarMenuLayout.js: 常驻侧边栏的布局偏好，入口顺序与折叠进「更多」的归属，localStorage 持久化

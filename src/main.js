@@ -20,6 +20,7 @@ import { recordFirstOpen } from './composables/useLocalStats.js'
 import { setClientUpdateCheck } from './composables/useClientOutdated.js'
 import { startSiteDataSync, stopSiteDataSync } from './composables/useSiteData.js'
 import { checkForAppUpdate } from './composables/useSWUpdate.js'
+import { installSectionSignShortcut } from './composables/useSectionSignShortcut.js'
 import { installAnalyticsBridge, reportRouteError, reportVueError } from './utils/analytics.js'
 
 // 模块级变量：存储 vite-ssg 创建的 head 实例，供 App.vue 客户端侧绕过
@@ -92,6 +93,9 @@ export const createApp = ViteSSG(
 
       // 首次打开时间：只记一次，用于本地统计
       recordFirstOpen()
+
+      // 全站 Ctrl+; 插入 §：MC 文本输入高频使用，统一挂在 document 上，换页后依然有效
+      app.onUnmount(installSectionSignShortcut())
 
       // 禁用浏览器自动滚动恢复
       if ('scrollRestoration' in history) {
