@@ -7,7 +7,10 @@ import { NMessageProvider, NIcon, NTooltip, darkTheme, lightTheme, zhCN, dateZhC
 import { lightThemeOverrides, darkThemeOverrides } from './theme'
 import { ShareAndroid20Regular, Open16Filled } from '@vicons/fluent'
 import AppMenu from './components/AppMenu.vue'
+import AppButton from './components/ui/AppButton.vue'
 import ThemeToggle from './components/ThemeToggle.vue'
+import AccountCard from './account/components/AccountCard.vue'
+import NotificationsDrawer from './account/components/NotificationsDrawer.vue'
 import PrivacyBanner from './components/PrivacyBanner.vue'
 import AnnouncementHost from './components/AnnouncementHost.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
@@ -34,11 +37,11 @@ const UpdateDialog = defineAsyncComponent(() => import('./components/UpdateDialo
 const ShareModal = defineAsyncComponent(() => import('./components/ShareModal.vue'))
 
 export default {
-  components: { AppMenu, ThemeToggle, NMessageProvider, PrivacyBanner, AnnouncementHost, UpdateDialog, ShareModal, ConfirmDialog, FeedbackDrawer, NIcon, NTooltip },
+  components: { AppMenu, AppButton, AccountCard, NotificationsDrawer, ThemeToggle, NMessageProvider, PrivacyBanner, AnnouncementHost, UpdateDialog, ShareModal, ConfirmDialog, FeedbackDrawer, NIcon, NTooltip },
   setup() {
     const router = useRouter()
     const route = useRoute()
-    const { themeMode, cycleTheme, isDark } = useTheme()
+    const { themeMode, setThemeMode, cycleTheme, isDark } = useTheme()
     const { reduceMotion } = useMotion()
     const { initSW } = useSWUpdate()
     const { isUnofficial } = useOfficialDomainCheck()
@@ -453,9 +456,30 @@ export default {
     const skipPageTransition = computed(
       () => reduceMotion.value || (_prevIsWorkspace && isWorkspaceRoute.value),
     )
+    // 账号相关页面在交互上属于同一条流程：登录与注册只是页签切换，
+    // 流程内部不参与切页动画；但从其他页面进入/离开账号页时仍应保留切页动画，
+    // 因此这里记录上一条路径，只在“上一条也是账号页”时跳过 Transition。
+    const AUTH_ROUTE_PATHS = ['/login', '/forgot']
+    const isAuthPath = (path) => AUTH_ROUTE_PATHS.includes(path)
+    let _prevPath = router.currentRoute.value.path
+    router.beforeEach(() => {
+      _prevPath = router.currentRoute.value.path
+    })
+    const isAuthRoute = computed(() => isAuthPath(router.currentRoute.value.path))
+    const skipAuthTransition = computed(
+      () => isAuthRoute.value && isAuthPath(_prevPath),
+    )
+    const pageTransitionName = computed(() =>
+      skipPageTransition.value || skipAuthTransition.value ? '' : 'page',
+    )
+    const pageViewKey = computed(() => {
+      if (isAuthRoute.value) return router.currentRoute.value.path
+      return isWorkspaceRoute.value ? 'workspace' : router.currentRoute.value.fullPath
+    })
 
     return {
       themeMode,
+      setThemeMode,
       cycleTheme,
       isDark,
       lightThemeOverrides,
@@ -478,6 +502,8 @@ export default {
       isHome,
       isWorkspaceRoute,
       skipPageTransition,
+      pageTransitionName,
+      pageViewKey,
       isUnofficial,
       handleResize,
       handleMenuNavigate,
@@ -598,32 +624,24 @@ export default {
                 margin: '0 auto 16px auto',
               }"
             ></div>
-            <div style="display: flex; justify-content: center; align-items: center; gap: 2px">
-              <ThemeToggle :mode="themeMode" @click="cycleTheme" />
-              <NTooltip placement="right">
-                <template #trigger>
-                  <button
-                    type="button"
-                    aria-label="分享"
-                    :style="{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      width: '36px',
-                      height: '36px',
-                      borderRadius: '50%',
-                      border: 'none',
-                      background: 'transparent',
-                      cursor: 'pointer',
-                    }"
-                    @click="showShareModal = true"
-                  >
-                    <NIcon :component="ShareIcon" :size="22" :color="'var(--muted-foreground)'" />
-                  </button>
-                </template>
-                分享
-              </NTooltip>
+            <div class="sidebar-tools">
+              <ThemeToggle
+                class="sidebar-theme"
+                fluid
+                :mode="themeMode"
+                @update:mode="setThemeMode"
+              />
+              <button
+                type="button"
+                class="sidebar-share"
+                aria-label="分享"
+                title="分享"
+                @click="showShareModal = true"
+              >
+                <NIcon :component="ShareIcon" :size="18" />
+              </button>
             </div>
+            <AccountCard />
           </div>
         </NLayoutSider>
 
@@ -638,12 +656,12 @@ export default {
       target="_blank"
       rel="noopener noreferrer"
     >官方站点<NIcon :component="OfficialOpenIcon" :size="14" /></a>，请留意信息安全</div>
-                <RouterView v-slot="{ Component, route }">
-                  <Transition :name="skipPageTransition ? '' : 'page'" mode="out-in">
+                <RouterView v-slot="{ Component }">
+                  <Transition :name="pageTransitionName" mode="out-in">
                     <KeepAlive :include="['HomeView']">
                       <component
                         :is="Component"
-                        :key="isWorkspaceRoute ? 'workspace' : route.fullPath"
+                        :key="pageViewKey"
                         @vue:mounted="handlePageMounted"
                       />
                     </KeepAlive>
@@ -713,7 +731,7 @@ export default {
             </template>
             分享
           </NTooltip>
-          <ThemeToggle :mode="themeMode" @click="cycleTheme" :for-mobile="true" />
+          <ThemeToggle :mode="themeMode" variant="cycle" :size="32" @click="cycleTheme" />
       </NLayoutHeader>
 
       <button
@@ -738,12 +756,12 @@ export default {
       target="_blank"
       rel="noopener noreferrer"
     >官方站点<NIcon :component="OfficialOpenIcon" :size="14" /></a>，请留意信息安全</div>
-        <RouterView v-slot="{ Component, route }">
-          <Transition :name="skipPageTransition ? '' : 'page'" mode="out-in">
+        <RouterView v-slot="{ Component }">
+          <Transition :name="pageTransitionName" mode="out-in">
             <KeepAlive :include="['HomeView']">
               <component
                 :is="Component"
-                :key="isWorkspaceRoute ? 'workspace' : route.fullPath"
+                :key="pageViewKey"
                 @vue:mounted="handlePageMounted"
               />
             </KeepAlive>
@@ -840,32 +858,24 @@ export default {
                   margin: '0 auto 16px auto',
                 }"
               ></div>
-              <div style="display: flex; justify-content: center; align-items: center; gap: 3px">
-                <ThemeToggle :mode="themeMode" @click="cycleTheme" />
-                <NTooltip placement="top">
-                  <template #trigger>
-                    <button
-                      type="button"
-                      aria-label="分享"
-                      :style="{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        width: '32px',
-                        height: '32px',
-                        borderRadius: '50%',
-                        border: 'none',
-                        background: 'transparent',
-                        cursor: 'pointer',
-                      }"
-                      @click="showShareModal = true"
-                    >
-                      <NIcon :component="ShareIcon" :size="20" :color="'var(--muted-foreground)'" />
-                    </button>
-                  </template>
-                  分享
-                </NTooltip>
+              <div class="sidebar-tools">
+                <ThemeToggle
+                  class="sidebar-theme"
+                  fluid
+                  :mode="themeMode"
+                  @update:mode="setThemeMode"
+                />
+                <button
+                  type="button"
+                  class="sidebar-share"
+                  aria-label="分享"
+                  title="分享"
+                  @click="showShareModal = true"
+                >
+                  <NIcon :component="ShareIcon" :size="18" />
+                </button>
               </div>
+              <AccountCard :active="mobileMenuOpen" @select="mobileMenuOpen = false" />
             </div>
           </div>
         </NDrawerContent>
@@ -873,7 +883,8 @@ export default {
     </div>
     <PrivacyBanner />
     <AnnouncementHost />
-    <FeedbackDrawer :is-mobile="isMobile" />
+    <FeedbackDrawer />
+    <NotificationsDrawer />
     <UpdateDialog />
     <ConfirmDialog />
     <ShareModal v-model:show="showShareModal" />
@@ -925,6 +936,48 @@ export default {
   font: inherit;
   padding: 0;
   cursor: pointer;
+}
+
+/* ===== 侧边栏底部：主题与分享一行，账号卡片常驻最下 =====
+   两者都在滚动区之外，菜单再长也不会把账号入口挤出视口 */
+.sidebar-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+/* 三段开关占满分享按钮之外的空间，三段等宽 */
+.sidebar-theme {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 分享按钮与分段开关同高同底，仅宽度不同 */
+.sidebar-share {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  corner-shape: round;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition: background-color 0.4s ease, border-color 0.4s ease, color 0.2s ease;
+}
+
+.sidebar-share:hover {
+  color: var(--foreground);
+}
+
+.sidebar-share:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 
 .mobile-menu-button {
@@ -1057,3 +1110,4 @@ export default {
   animation: page-leave 0.3s ease !important;
 }
 </style>
+

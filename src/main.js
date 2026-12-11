@@ -20,6 +20,7 @@ import { recordFirstOpen } from './composables/useLocalStats.js'
 import { setClientUpdateCheck } from './composables/useClientOutdated.js'
 import { startSiteDataSync, stopSiteDataSync } from './composables/useSiteData.js'
 import { checkForAppUpdate } from './composables/useSWUpdate.js'
+import { installAnalyticsBridge, reportRouteError, reportVueError } from './utils/analytics.js'
 
 // 模块级变量：存储 vite-ssg 创建的 head 实例，供 App.vue 客户端侧绕过
 // inject(headSymbol) 直接调用 head.push()（避免 Vite Dev 模式下 @unhead/vue
@@ -67,6 +68,17 @@ export const createApp = ViteSSG(
 
     // ===== 浏览器专属代码 =====
     if (isClient) {
+      // 错误上报：Vue 会吞掉组件异常，路由懒加载失败也不会冒泡成未捕获异常，
+      // 两者都要手动补；window 级未捕获异常由 Umami 的 data-errors 自动捕获
+      installAnalyticsBridge()
+      app.config.errorHandler = (error, instance, info) => {
+        if (import.meta.env.DEV) console.error(error)
+        reportVueError(error, instance, info, router.currentRoute.value?.path || '')
+      }
+      router.onError((error, to) => {
+        reportRouteError(error, (to?.fullPath || '').split('?')[0])
+      })
+
       // 接口代次淘汰时复用已有的 SW 更新检查与弹窗链路，不在请求层自己刷新页面
       setClientUpdateCheck(checkForAppUpdate)
 

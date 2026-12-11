@@ -1,5 +1,5 @@
 src:
-  App.vue: 根组件，包含桌面/移动端双布局、主题配置、NScrollbar 滚动容器
+  App.vue: 根组件，包含桌面/移动端双布局、主题配置、NScrollbar 滚动容器与侧边栏底部账号卡片
   main.js: 应用入口，全局注册组件、@vueuse/head 插件注册、scrollRestoration 禁用、预渲染路由过滤（控制台不预渲染）
   assets:
     main.css: 全局基础样式、全站过渡动画、NProgress 与通用工具类
@@ -12,20 +12,21 @@ src:
     ui:
       AppButton.vue: 通用按钮组件，variant/tone/size/shape/letterSpacing 字间距档位/icon/loading/disabled/countdown-progress 统一由主题 token 驱动，支持 icon-only 与 RouterLink
       AppModal.vue: 全站统一的模态框外壳（宽度/紧凑高度/毛玻璃遮罩/页脚按钮），事件一律透传
+      AppDrawer.vue: 全站统一抽屉外壳（桌面保持方向与宽度，移动端自动切底部抽屉并接管抓手与顶部留白），内容区仍用 NDrawerContent 原生 props/slots
       AppScrollbar.vue: 浮层滚动条
       InputOtp.vue: 分格验证码输入（单隐藏输入 + 装饰槽位），对齐 shadcn 的 InputOTP 观感
       SheetHandle.vue: 底部抽屉顶部抓手，按住向下拖可收起抽屉，只在移动端渲染
     PromoCarousel.vue: 首页推广位轮播组件，滑片数据取自 promoData（接口下发，快照兜底），滑片支持站内外链接
     AppMenu.vue: 侧边栏导航菜单，分固定栏与分类栏两段，分类栏内容由页面模块接管（未接管时回落首页工具分类）、换源时交叉淡入淡出，分类栏分组随当前页自动展开并高亮，含 PWA 安装入口
     DonateCard.vue: 打赏收款码卡片，含三平台切换 + 爱发电按钮
-    DonateRecords.vue: 打赏记录表格，异步加载 JSON 动态渲染
+    DonateRecords.vue: 打赏记录表格，异步加载 JSON 动态渲染，表格与链接观感由 Markdown 正文样式统一提供
     DarkFilterIcon.vue: 深色滤镜状态图标（月亮 + 可生长/回缩的描边斜杠），用 stroke-dashoffset 动画实现斜杠生长
     ExternalSiteView.vue: 站外站点 iframe 嵌入视图（工作站标签页内显示站外卡片内容）
     FeedbackDrawer.vue: 建议反馈抽屉，站内自研表单（类型/标题/联系方式/页面/描述/截图/极验与 Turnstile 降级/草稿/蜜罐），提交后就地显示反馈编号
     TurnstileFallback.vue: 极验不可用时的 Cloudflare Turnstile 备用验证弹窗，只负责换 token，不做放行判断
     Footer.vue: 页脚组件，包含版权信息、运行时间、隐私政策入口
     HomeView.vue: 首页视图容器，集成搜索栏、工具网格、卡片右键菜单、页脚
-    MarkdownRenderer.vue: 共享 Markdown 渲染组件，封装 markdown-it（含标题锚点 id）、链接拦截、统一内容样式
+    MarkdownRenderer.vue: 共享 Markdown 渲染组件，封装 markdown-it（含标题锚点 id）、链接拦截、typeset 排版（三旋钮节奏变量）与 md-reading 阅读栏外壳、代码块语言标签/复制/行号、标注块、表格窄屏整表横滚、图片灯箱
     AnnouncementMarkdown.vue: 弹窗公告的 Markdown 渲染，禁用原始 HTML，外链/图片走协议白名单
     AnnouncementModal.vue: 弹窗公告的展示与按钮行为，两种倒计时、关闭规则与预览模式
     AnnouncementHost.vue: 站点启动后拉取弹窗公告，按本地条件与关闭记录筛选后只展示一条
@@ -76,6 +77,11 @@ src:
       RawJsonColorModal.vue: T显编辑器：颜色参考表弹窗
       RawJsonLangModal.vue: T显编辑器：语言包管理弹窗（导入/切换/重命名/删除）
       RawJsonSimulatorModal.vue: T显编辑器：预览模拟器弹窗（玩家名/缺失分值/标签/记分板）
+      RawJsonPluginDrawer.vue: T显编辑器：插件抽屉（发现/导入/已安装三页，搜索与分类/标签级联筛选、导入文档入口、更新日志弹窗、已安装导出 ZIP）
+      RawJsonPluginCard.vue: T显编辑器：插件卡片（图标/名称/作者版本体积下载量/开源声明/说明/运行或安装/本地导入标记/更新日志/启用开关/更多菜单），市场安装为主操作图标按钮，已安装菜单带操作图标
+      RawJsonPluginRunModal.vue: T显编辑器：插件生成弹窗（按清单渲染参数表单 + 实时预览 + 写入元素）
+      RawJsonPluginSubmitModal.vue: T显编辑器：提交到市场弹窗（登录判定与等级配额提示、清单预填、图标压缩、提交审核）
+      RawJsonPluginChangelogModal.vue: T显编辑器：插件更新日志弹窗（单独拉取并禁用原始 HTML 渲染 Markdown）
       ui:
         ToolPageHeader.vue: 工具页标题区（图标 + 标题 + 简介）
         ToolCard.vue: 工具卡片外壳，内容区与底部操作栏分两段，分割线贯穿整卡
@@ -104,49 +110,67 @@ src:
           ImportModal.vue: 选择器字符串导入弹窗
           HaspermissionModal.vue: haspermission 编辑器弹窗
           CoordinateCalcModal.vue: 坐标自动计算弹窗，输入起终点坐标自动生成 x,y,z,dx,dy,dz 参数
+  account:
+    accountRequest.js: 公开站账号请求层（基于 utils/apiClient 的独立实例），错误信封映射与未登录、代次淘汰两类恢复钩子
+    accountApi.js: 账号中心与账号安全的接口封装，凭据类操作携带一次性确认凭证
+    accountAuth.js: 公开站账号会话状态（账号、等级、两步验证与通行密钥标记），登录、注册、发码、找回、登录态恢复与退出，凭证为与控制台共用的 HttpOnly 会话 Cookie
+    AccountLayout.vue: 账号中心与我的提交的共用外壳，向侧边栏注册账号导航并渲染页面标题
+    useAccountVerification.js: 账号中心的身份确认编排，需要凭证时弹窗换取一次性凭证，信任窗口内的放行由服务端判定
+    useAuthCaptcha.js: 登录、注册、找回密码共用的极验与 Turnstile 降级编排，验证结果交调用方并入请求体
+    useNotifications.js: 站内信状态：未读数轮询、列表分页与已读操作，桌面侧栏与移动端菜单共用模块级单例
+    components/AccountCard.vue: 侧边栏底部的账号卡片，登录后显示显示名与脱敏邮箱/UID，未登录引导登录或注册
+    components/AuthShell.vue: 登录、注册、找回密码页共用的窄卡片外壳，页签与表单分层，表单高度变化不带动页签
+    components/VerifyIdentityModal.vue: 身份确认弹窗，按服务端给出的方式校验并换一次性凭证，公开站与控制台共用
+    components/NotificationsDrawer.vue: 站内信抽屉，按通知类型显示图标与未读点，支持全部已读与分页加载
+    pages/AuthView.vue: 登录与注册页，单卡片双页签（#register 区分注册），含两步验证与通行密钥登录、注册发码与邮箱域名即时提示
+    pages/ForgotPasswordView.vue: 找回密码页，邮箱发码后分步重设密码，发码结果不暴露账号是否存在
+    pages/AccountCenterView.vue: 账号中心，等级与升级倒计时、显示名与密码、邮箱两步验证、通行密钥、登录设备与自助注销
+    pages/AccountSubmissionsView.vue: 我的插件提交，统计卡、搜索/分类筛选、提交表格、移动端精简行与详情抽屉
+    avatar.js: 根据账号 uid 派生 DiceBear Identicon 的 base64 data URI 头像
   console:
-    ConsoleLayout.vue: 控制台外壳，页面标题取自 consoleNav，并把控制台目录挂到侧边栏分类栏，右上角为账号与退出，按权限隐藏目录项并拦下无权限路由，系统设置分组默认落到第一个有权限的子页，临时密码时顶部常驻提示条
-    consoleAuth.js: 控制台会话状态（账号邮箱、角色、权限清单与临时密码标记），登录、退出与会话校验，凭证为后端下发的 HttpOnly Cookie
-    consoleRequest.js: 控制台请求与错误映射（服务端信封 → 状态码 → 网络/超时），写操作回填 CSRF 头，识别 410 代次淘汰并接出身份确认恢复钩子，不依赖 Vue
+    ConsoleLayout.vue: 控制台外壳，页面标题取自 consoleNav，并把控制台目录挂到侧边栏分类栏，右上角为账号入口、锁定与退出，按权限隐藏目录项并拦下无权限路由，提权过期统一转提权页，临时密码时顶部常驻提示条
+    consoleAuth.js: 控制台会话状态（账号、角色、权限清单、临时密码标记与提权窗口），会话校验、提权、锁定与退出，凭证为与公开站共用的 HttpOnly 会话 Cookie
+    consoleRequest.js: 控制台请求客户端（基于 utils/apiClient），错误映射与 CSRF 回填，接出未登录、需重新提权、身份确认与接口代次淘汰四类恢复钩子
     analyticsShare.js: Umami 分享链接的模块级缓存与系统设置读取入口，供概览与推广位共用
-    webauthn.js: 通行密钥的 WebAuthn 选项解码与浏览器凭证 JSON 序列化
-    enterSubmit.js: 控制台表单的 Enter 提交判定，跳过输入法组合、文本域及非文本控件
     consoleNav.js: 控制台目录配置，按业务分组并作为侧边栏分类栏与页面标题的唯一来源；分组可展开、按子权限过滤后空组隐藏，并提供分组默认落地子页的统一计算
+    auditActions.js: 审计动作代码到中文事件名的展示翻译，未登记动作回落代码；同时给出筛选动作下拉的候选项
     usePermissions.js: 控制台权限判定（can/permissions/account），由壳层 provide 给子页面，口径与服务端一致
-    deviceLabel.js: 把 User-Agent 压成「浏览器 · 系统」一句人话，供登录设备列表展示
     passwordStrength.js: 密码位数预检（下限与服务端一致），其余强度规则由服务端在提交时判定
-    components/SensitiveActionModal.vue: 敏感操作的身份确认模态框，按服务端给出的方式校验并换一次性凭证，支持密码、邮箱验证码、动态口令与通行密钥
     components/NotificationComposeModal.vue: 审核/反馈结果通知的撰写弹窗，可改收件人、主题、正文并标记人工通知
     components/NotificationSettingsDrawer.vue: 通知设置抽屉，维护结果通知邮件模板与飞书通知模式
     components/IpBanDrawer.vue: IP 封禁抽屉，查看、添加和解除提交入口的 IP/CIDR/范围规则
-    useImageLightbox.js: 截图灯箱，按需加载 Viewer.js（仅控制台使用）
+    components/CapabilityBanModal.vue: 访客能力封禁弹窗，查看生效中的封禁并解除，按能力与预设/自定义时长新增封禁并填写原因
     components/FeedbackFilterModal.vue: 反馈筛选规则编辑器，字段+匹配方式+动态搜索取值
+    components/LogsFilterModal.vue: 审计日志筛选器，时间/用户/IP/动作/级别/来源规则行，时间按等于/之后/之前各一条，用户值按关键词远程搜索候选
     useSensitiveTrust.js: 敏感操作的短时信任，3 小时窗口内不再重复弹身份确认；并发调用共享同一次确认，服务端要求重验时清信任并重开确认弹窗
-    useResendCountdown.js: 邮件验证码重发的 60 秒冷却倒计时，登录两步验证与账号页开关共用
     components/ConsolePageHeader.vue: 控制台页面标题区（图标 + 标题 + 说明 + 右侧附加区）
     components/ImageUploadField.vue: 图片选择与本地预览，选中后只留在本地，由调用方在保存时上传
     mediaUpload.js: 控制台通用图片上传（按用途落公开媒体目录），在保存流程里调用
     components/ConsolePanel.vue: 控制台面板卡外壳（图标 + 标题 + 说明 + 内容区）
+    components/RegistrationSettings.vue: 系统设置内的注册模式、邮箱白名单与待审插件上限
     components/ConsoleSkeleton.vue: 控制台骨架屏基础块（宽高/圆角/圆形，主题 token 微光动画）
     components/ConsoleSpin.vue: 控制台浮层加载占位（居中 Spin 并撑住内容高度）
     components/StatCard.vue: 控制台指标卡（图标 + 标签 + 数值 + 说明）
     components/TodoDrawer.vue: 待办抽屉，列出待审核提交与待处理反馈并跳转到对应页面
-    pages/ConsoleAccount.vue: 我的账号页，账号信息、改密码、邮箱两步验证开关、通行密钥与登录设备列表（撤销会话）
+    pages/ConsoleElevate.vue: 控制台入口的提权页，会话有效但提权过期时只确认身份，未登录才回登录页
+    pages/ConsoleInvites.vue: 邀请码管理页，新建（次数/有效期）、停用、复制码与注册链接、按码查看注册账号
+    pages/ConsoleStats.vue: 运营统计页，按权限分块展示注册/激活与活跃趋势、等级分布、邀请码渠道与三类内容审核趋势（ECharts 按需加载）
+    pages/ConsoleMembers.vue: 访客账号页，搜索与按邀请码过滤、停用/启用、下线全部设备、重置验证，行内标记封禁状态并可管理能力封禁
     pages/ConsoleSystem.vue: 系统设置页，向全站侧边栏下半区注册设置目录与“返回控制台”入口
-    pages/ConsoleSystemSettings.vue: 系统设置页，飞书告警、待办通知与 Umami 分享链接配置
+    pages/ConsoleSystemSettings.vue: 系统设置页，飞书告警、待办通知、访问统计与注册设置
     pages/ConsoleSystemAssets.vue: 系统设置图片资产页，孤儿图片预览与手动清理
     pages/ConsoleSystemTasks.vue: 系统设置定时任务页，任务列表、启停与调度编辑、执行记录与手动触发
     pages/ConsoleAccounts.vue: 系统设置·账号管理页，账号列表与新建/编辑/重置密码，编辑角色与单点授权范围
     pages/ConsoleCards.vue: 卡片管理页，列表与模拟布局两种视图、增删改与显隐，分类内可拖动排序（两种视图一致），模拟布局的卡片与首页一样按行拉齐高度，图标保存时上传
-    pages/ConsoleLogin.vue: 控制台登录页，邮箱 + 密码登录，账号开启两步验证时切到验证码或通行密钥步骤，仅拥有控制台权限的账号可进入
     pages/ConsoleNotices.vue: 公告管理页，列表、增删改，时间用日期选择器录入
     pages/ConsoleAnnouncements.vue: 弹窗公告管理页，列表拖动排序、条件/按钮/关闭规则编辑与线上同款预览
     pages/ConsoleDownloads.vue: 下载页管理页，列表含下载量，编辑链接、版本与 Markdown 正文，封面保存时上传
-    pages/ConsoleLogs.vue: 系统设置·管理日志页，按级别筛选与关键词检索，向更早记录翻页，行内展示操作者/动作/对象/IP
+    pages/ConsoleLogs.vue: 系统设置·审计日志页，宽表格与移动端卡片两种列表布局，表格内滚动并吸顶表头，支持时间/用户/IP/动作/级别/来源规则筛选，向更早记录翻页
     pages/ConsolePeople.vue: 共建者与打赏名单的维护页，两个列表同页切换；共建者可拖动排序且头像保存时上传，打赏按时间倒序
     pages/ConsolePromo.vue: 推广位管理页，四档槽位的图文、到期时间与隐藏，配图可点击/拖拽/粘贴选择、保存时上传，可跳转 Umami 查看埋点数据
     pages/ConsoleOverview.vue: 控制台概览页，待办数量卡（抽屉展开明细）、站点指标、访问统计、提交预览、Uptime 与管理日志
     pages/ConsoleSubmissions.vue: 网址提交审核页，待审队列与通过/拒绝，支持 ?id= 定位并高亮指定提交
+    pages/ConsolePlugins.vue: 插件市场审核页，发现页同款卡片网格与搜索/分类标签筛选分页，详情抽屉含清单、源码、更新日志、开源声明、审核备注与通过/拒绝/撤回/删除，可封禁提交者
     pages/ConsoleFeedback.vue: 反馈处理页，状态筛选与增量翻页，详情含截图看大图，可标记已处理与删除，支持 ?id= 直接展开指定反馈
   composables:
     honorBrowserNotice.js: 荣耀浏览器提示，建议用户更换标准浏览器（按需加载）
@@ -157,8 +181,9 @@ src:
     useFeedbackDrawer.js: 建议反馈抽屉的开关状态共享，供侧边栏菜单与关于页 CTA 唤起
     useFavorites.js: 首页卡片收藏的唯一状态源，localStorage 持久化供角标、筛选与右键菜单共用
     useFuckHonorAdGuard.js: 荣耀浏览器注入的侧边悬浮广告拦截，隐藏广告容器并向 Umami 上报（按需加载）
-    useGeetestChallenge.js: 极验 gt4 的挂载与唤起（页面加载即初始化、bind 模式随提交唤起），控制台登录使用
+    useGeetestChallenge.js: 极验 gt4 的挂载与唤起（页面加载即初始化、bind 模式随提交唤起），登录、注册与找回密码共用
     useHonorGuard.js: 荣耀浏览器 UA 判断入口，命中后才动态加载广告拦截与提示模块
+    useImageLightbox.js: 图片灯箱，按需加载 Viewer.js，文档图片与控制台截图共用
     useIsMobile.js: 窄屏断点判定（matchMedia，771px），抽屉与浮窗按它切铺满/定宽
     useLocalStats.js: 本地使用统计（首次打开时间、工具使用次数、导航次数）
     useMenuSwipe.js: 移动端抽屉的横向滑动手势（右滑开、左滑关），全屏起手 + 方向角度锁，自动避让横向滚动与 JS 手势区
@@ -171,9 +196,12 @@ src:
     useRawJsonEditor.js: T显编辑器核心状态与逻辑（模块级单例）
     useRawJsonLayout.js: T显编辑器桌面端分栏尺寸：宽度按像素、上下分栏按比例，含越界收口与 localStorage 持久化（模块级单例）
     useRawJsonLang.js: T显编辑器语言包状态与 localforage(IndexedDB) 持久化（模块级单例）
+    useRawJsonPlugins.js: T显编辑器插件状态与 IndexedDB 持久化、包导入/安装/卸载与生成结果落地（按市场完整标识区分同名插件，模块级单例）
+    useRawJsonPluginMarket.js: T显编辑器插件市场：分页搜索/分类标签筛选、IndexedDB 列表缓存、版本号刷新、发现/安装/更新与提交审核（模块级单例）
     useRawJsonSimulator.js: T显编辑器预览模拟器状态与 localStorage 持久化（模块级单例）
     useRawJsonRenderMode.js: T显编辑器渲染模式（游戏 / JSON）状态与 localStorage 持久化（模块级单例）
     useClientOutdated.js: 接口代次淘汰的识别与处置，提示当前页面过期并触发一次更新检查（不强制刷新）
+    useResendCountdown.js: 邮件验证码重发的 60 秒冷却倒计时，登录两步验证、账号页开关与注册发码共用
     useSiteData.js: 站点动态数据的唯一入口，构建期快照 ref、卡片反查/域名白名单派生函数与运行时低频同步；同步可取消并识别 410 与 min_supported
     useSidebarSection.js: 侧边栏分类栏的动态内容注册表，页面模块挂载期接管分类栏，未接管时回落首页分类
     useSidebarMenuLayout.js: 常驻侧边栏的布局偏好，入口顺序与折叠进「更多」的归属，localStorage 持久化
@@ -186,17 +214,30 @@ src:
     useWorkspace.js: 工作站状态管理组合式函数，包括标签页处理，站外 iframe 标签（/embed/工具id 反查 URL）与域名白名单，及按 path 解析卡片 logo
     useWorkspaceSettings.js: 工作站相关偏好设置（站外卡片 iframe 嵌入开关默认关闭、深色模式 iframe 遮罩 off/black/invert 默认黑色、按站点的深色滤镜开关持久化为同一密钥内 id:0/1）
   utils:
+    apiClient.js: 同源接口请求客户端工厂，统一 CSRF 回填、超时与错误信封映射，各上下文各建一份处理器避免互相覆盖
+    analytics.js: Umami 统计桥：账号匿名标识下发、Vue 与路由异常、接口 5xx 上报（含错误编号），tracker 未就绪时自动补发
+    redirectTarget.js: 登录回跳参数的同源校验，只允许站内绝对路径
+    enterSubmit.js: 表单的 Enter 提交判定，跳过输入法组合、文本域及非文本控件
+    webauthn.js: 通行密钥的 WebAuthn 选项解码与浏览器凭证 JSON 序列化
+    deviceLabel.js: 把 User-Agent 压成「浏览器 · 系统」一句人话，供登录设备列表展示
     discreteMessage.js: 全局共享的 Naive UI 独立 message 实例（供 NMessageProvider 之外的模块使用）
     loadingBar.js: 全局共享的 Naive UI 顶部加载条实例（供路由守卫等无组件上下文处使用）
     jsonError.js: JSON 解析前修复字符串内的原始换行 + 语法错误定位与友好化提示
     modalHeight.js: 模态框内容高度过渡的测量工具，向上找滚动容器推导可用高度
     iconUpload.js: 上传图片的前端预检与本机压缩（图标 / 推广图 / 反馈截图），体积与格式判据在服务端
     headingSlug.js: Markdown 标题锚点 id 生成，同一文档内重名标题追加序号
+    markdownCallout.js: Markdown 标注块的 markdown-it 插件，支持 :::type[标题] 容器与 > [!TYPE] 两种写法，输出统一卡片结构
     mcTranslate.js: 基岩版翻译键渲染内核（.lang/JSON 解析、占位符算法、selector/score 求值），纯函数无框架依赖
     mcTextRender.js: rawtext 元素与 § 格式化文本到 HTML 的渲染内核，语言包与模拟器由调用方传入，无框架依赖但经 mcfc 渲染器依赖 DOM
     scrollToTop.js: 回顶的物理缓动
     listMotion.js: 列表行的增删与上下交换过渡（高度收放、FLIP 位移、层次淡化），元素条与翻译键内部列表共用
     zip.js: 最小 ZIP 只读解析（中央目录 + store/deflate），供资源包导入读取内部文件
+    pluginRuntime.js: T显编辑器插件内核：清单校验（含标签/开源声明/更新日志）、版本比较、Worker 沙箱执行、文本/元素/Markdown 展示结果规整
+    pluginPackage.js: T显编辑器插件包解析（.zip 的 manifest.json + 入口 + 图标 + 更新日志，或带 @plugin 清单的单文件 .js）
+    pluginZip.js: T显编辑器已安装插件导出：最小 store ZIP 写入器与浏览器下载
+    pluginDownloadProof.js: 插件下载计数的静默 SHA-256 工作量证明求解
+    pluginPersistence.js: 插件字段与 input.storage 的浏览器本地持久化，命名空间 plugins-本地插件身份-字段id
+    samplePlugin.js: T显编辑器内置示例插件源码（渐变色文本），用于试跑与格式示例
     langPackFile.js: 语言包文件读取
     scrollToElement.js: 元素滚动定位到顶部对齐位置（带顶部留白与移动端 Chrome 重复滚动失效的规避）
     clipboard.js: 写剪贴板，非安全上下文下退回 execCommand，全站复制入口共用
@@ -207,6 +248,7 @@ src:
     sidebarFixedItems.js: 常驻侧边栏固定栏的入口定义（key / 文案 / 图标），菜单渲染与布局调整抽屉共用
   constants:
     geetest.js: 极验 gt4 的公开配置（captcha_id 与脚本地址），captcha_key 只在服务端，绝不进前端
+    pluginDevDocs.js: 插件开发文档的分页清单（路径 / 标题 / 图标 / 文件），路由侧边栏与上一页下一页共用
     turnstile.js: Cloudflare Turnstile 的公开配置（site key 与显式渲染脚本地址），secret 只在服务端
   data:
     downloads.json: 下载页快照（构建时由 /api/v1/downloads 覆盖），含链接与 Markdown 正文
@@ -219,10 +261,21 @@ src:
     tools.json: 工具数据（分类与工具项）
     glyph-map.json: 特殊符号字形码点→雪碧图列索引映射（由 build-glyph-sprites.cjs 构建时生成）
   docs:
+    account.md: 账号与等级说明页，账号能力、等级权益、插件配额与昵称规则
     dev.md: 开发文档
+    plugin-dev.md: 插件开发教程第一篇，介绍插件并完成第一个 Hello World
+    plugin-dev:
+      parameters.md: 插件开发教程第二篇，参数表单与 input.options
+      rawtext.md: 插件开发教程第三篇，原始文本元素与 § 颜色转换
+      display.md: 插件开发教程第四篇，只展示不写入文档的 Markdown 结果
+      storage.md: 插件开发教程第五篇，字段持久化与 input.storage
+      debug.md: 插件开发教程第六篇，预览、日志与常见报错对照
+      publish.md: 插件开发教程第七篇，zip 打包、清单字段、author 含义与提交上架
+      api.md: 插件接口速查页，包格式、清单与参数字段、generate 输入输出、元素、storage 与运行限制
     donate.md: 打赏支持页面
     faq.md: 常见问题文档
     privacy.md: 隐私政策
+    terms.md: 用户协议，账号注册与使用、内容提交、注销与责任说明
     promotion.md: 推广合作说明页面
     third-party.md: 第三方组件与许可声明页
   vendor:
@@ -231,18 +284,18 @@ src:
       mcfc.css: MCFC 渲染库样式
       LICENSE: MCFC 库 MIT 许可证
   router:
-    index.js: Vue Router 路由配置，包含 NProgress 集成、SEO meta 映射、控制台登录回跳参数的同源校验与 @vueuse/head 动态更新
+    index.js: Vue Router 路由配置，包含 NProgress 集成、SEO meta 映射、登录与提权回跳参数的同源校验、账号中心与控制的访问守卫与 @vueuse/head 动态更新
   views:
     AboutView.vue: 关于页面，展示项目信息与统计数据，各章节作为侧边栏章节
-    ChangelogView.vue: 更新日志页面，运行时拉取 changelog.md 交 MarkdownRenderer 渲染
-    DocsView.vue: 文档页面，动态加载 Markdown 文档（预处理组件占位符后交 MarkdownRenderer 渲染），并把 h1~h3 目录发布给侧边栏
+    ChangelogView.vue: 更新日志页面，运行时拉取 changelog.md 交 MarkdownRenderer 渲染，与文档页共用 md-reading 阅读栏
+    DocsView.vue: 文档页面，动态加载 Markdown 文档（预处理组件占位符后交 MarkdownRenderer 渲染），正文按 720px 阅读栏居中；插件开发文档的侧边栏按「快速开始」教程组与「接口列表」参考组两级展开，参考组按页面 h2 采集段落并支持定位
     DownView.vue: 下载页面，展示工具下载信息与下载选项
     SettingsView.vue: 设置页面，全局偏好设置（主题模式等），各分区作为侧边栏章节
     SubmitView.vue: 网址提交页，卡片式表单 + 极验人机验证，规则清单置于卡片下方
     NotFoundView.vue: 404 页面，注入 noindex meta 防止爬虫收录无效 URL
     DevOptionsView.vue: 开发者选项页（生产也注册，不进预渲染与收录），含运行环境与版本、服务器连通性三连测、常用入口与本地数据清理
     DevPaletteView.vue: 设计规范调色板页（仅开发环境注册），展示色阶、语义 token、对比度与 Naive 组件渲染
-    DevMarkdownView.vue: Markdown 排版预览页（仅开发环境注册），留存排版基线供后续重构对照
+    DevMarkdownView.vue: Markdown 排版预览页（仅开发环境注册），按文档页同宽同字号查看排版、代码块、标注块与灯箱表现
 public:
   sw.js: Service Worker，手写实现 StaleWhileRevalidate 缓存优先 + 离线诊断回退 + 消息协议，CACHE_VERSION 驱动更新提示
   promo/: 首页推广素材目录，SW 对该目录不缓存
@@ -256,23 +309,29 @@ public:
   sprites/: Minecraft Unicode 精灵图（glyph_E0.png / glyph_E1.png 源图 + glyph-pack.png 构建产物）
   fonts/: 自定义字体文件（unifontdianzhenhei-16.0.04.woff2 / mc-symbols.woff2 / harmonyos-hollow.woff2），文本字体文件名带上游版本号用于绕过 SW 的 CacheFirst 长期缓存
   .well-known/assetlinks.json: Android 数字资产链接验证文件
+  agent/: 构建期生成的 AI 文档（sync-agent-docs.js 输出，不参与 git），索引与分篇均为可直接抓取的 Markdown
+  llms.txt: 构建期生成的站点 AI 文档发现入口，指向 agent/plugin-dev/index.md
 docs:
   project-structure.yml: 项目结构描述文件（本文件）
   customize-theme.md: 主题与设计规范，token 三层结构、颜色与圆角规则
   design-guidelines.md: 设计细则，组件选型判据、容器层级、布局栅格断点与 80% 交付自检
   selector.md: 选择器参数参考，各参数的可选值、示例与编辑器形态要求
   api-integration.md: 前端侧接口集成约束、开发环境矩阵与管理能力边界
+examples:
+  README.md: 市场示例插件的上架与更新步骤
+  hello.world.js: 市场「示例插件」源码，同时作为插件开发文档的起步框架
 deploy.config.example.json: 部署配置模板，复制为 deploy.config.json 后填写服务器信息（不参与 git）
 AGENTS.md: AI 协作规则（核心原则、开发规范、Git 规范、设计规范、接口集成规范），CLAUDE.md 以 @ 导入指向本文件
 LICENSES/: 被译入/内置的第三方代码的许可证全文，按 REUSE 规范以 SPDX 标识符命名；完整 vendored 的库（如 src/vendor/mcfc）许可证随代码放在各自目录内
 scripts:
   route-list.js: 共享模块：从路由配置自动提取所有公开页面路径
-  generate-seo.js: SEO 文件生成脚本，输出 sitemap.xml 和 robots.txt
+  generate-seo.js: SEO 文件生成脚本，输出 sitemap.xml 和 robots.txt，并排除控制台、账号中心与开发者页
   reorder-head.js: 构建后脚本：把 unhead 注入的 SEO/社媒 meta 搬到 </title> 之后，避免排在样式与脚本之后
   minify-sw.js: Service Worker 压缩脚本，构建流程中使用
   fetch-snapshot.js: 预构建脚本，从接口拉取站点动态数据覆盖 src/data/ 下的快照文件；接口不可达时沿用已有快照，始终不阻断构建
   sync-logos.js: 预构建脚本：把后端 /uploads/logos 同步为 public/uploads/logos，接口不可达时沿用已有文件
   subset-hollow-font.js: 预构建脚本，从系统 HarmonyOS_Sans_SC_Bold.ttf 提取描边文字字形，子集化为 woff2 到 public/fonts/
+  sync-agent-docs.js: 预构建脚本，把插件开发文档转换为可直接抓取的 Markdown（public/agent/plugin-dev）并生成 llms.txt
   deploy.js: 部署脚本，SSH 上传构建产物到服务器并原子替换站点目录（pnpm deploy）
   build-glyph-sprites.cjs: 预构建脚本，从 Minecraft 风格字形 PNG 自动检测非空字符并打包为紧凑雪碧图+码点映射 JSON
   build-symbol-font.js: 预构建脚本，调用下面的 .py 生成特殊符号字体，无 Python 时跳过并沿用已有产物

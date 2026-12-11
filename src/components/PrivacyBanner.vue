@@ -15,14 +15,14 @@ export default {
     const router = useRouter()
     const { showCookieModal } = usePrivacyModal()
 
-    // 隐私偏好：[必要(固定1), 分析, 回放]
+    // 隐私偏好：[必要(固定1), 分析, 回放, 错误诊断]
     function parseConsent(raw) {
       if (!raw) return null
-      if (raw === 'agreed') return [1, 1, 0]
+      if (raw === 'agreed') return [1, 1, 0, 0]
       try {
         const bits = raw.split(',').map(Number)
-        // 旧记录只有必要/分析两位，回放位补 0（新用途需重新授权）
-        while (bits.length < 3) bits.push(0)
+        // 旧记录位数不足时补 0：新用途必须重新授权，不能沿用旧同意
+        while (bits.length < 4) bits.push(0)
         return bits
       } catch {
         return null
@@ -41,17 +41,18 @@ export default {
     const showBanner = ref(!hasConsent)
 
     // 隐私政策/偏好更新公告：已同意过的用户若未记录本版本，再提示一次
-    const NOTICE_VERSION = '261121'
+    const NOTICE_VERSION = '261206'
     const NOTICE_KEY = 'privacy_notice_version'
     const noticeVersion = typeof localStorage !== 'undefined' ? localStorage.getItem(NOTICE_KEY) : null
     const showUpdateBanner = ref(hasConsent && noticeVersion !== NOTICE_VERSION)
 
     const analyticsChecked = ref(stored ? stored[1] === 1 : false)
     const replayChecked = ref(stored ? stored[2] === 1 : false)
+    const errorsChecked = ref(stored ? stored[3] === 1 : false)
 
     if (hasConsent) {
-      const [necessary, analytics, replay] = stored
-      console.log(`[隐私控制] 已有同意记录(必要:${necessary},分析:${analytics},回放:${replay})`)
+      const [necessary, analytics, replay, errors] = stored
+      console.log(`[隐私控制] 已有同意记录(必要:${necessary},分析:${analytics},回放:${replay},错误诊断:${errors})`)
       if (analytics === 1) {
         console.log('[隐私控制] 注入51la')
         injectAnalytics()
@@ -125,13 +126,16 @@ export default {
     }
 
     // 保存设置并关闭横幅
-    function applyConsent(analyticsEnabled, replayEnabled) {
+    function applyConsent(analyticsEnabled, replayEnabled, errorsEnabled) {
       // 调用方可能已经把 checkbox 改成新状态，撤回判断必须读写入前的存储值
       const previous = parseConsent(localStorage.getItem(STORAGE_KEY))
       const analyticsRevoked = previous?.[1] === 1 && !analyticsEnabled
       const replayRevoked = previous?.[2] === 1 && !replayEnabled
 
-      localStorage.setItem(STORAGE_KEY, `1,${analyticsEnabled ? 1 : 0},${replayEnabled ? 1 : 0}`)
+      localStorage.setItem(
+        STORAGE_KEY,
+        `1,${analyticsEnabled ? 1 : 0},${replayEnabled ? 1 : 0},${errorsEnabled ? 1 : 0}`,
+      )
       localStorage.setItem(NOTICE_KEY, NOTICE_VERSION)
       window.dispatchEvent(new CustomEvent('privacy-consent-changed'))
       showBanner.value = false
@@ -139,10 +143,14 @@ export default {
       showCookieModal.value = false
 
       if (analyticsEnabled) {
-        console.log(`[隐私控制] 用户同意分析Cookie(必要:1,分析:1,回放:${replayEnabled ? 1 : 0})，注入51la`)
+        console.log(
+          `[隐私控制] 用户同意分析Cookie(必要:1,分析:1,回放:${replayEnabled ? 1 : 0},错误诊断:${errorsEnabled ? 1 : 0})，注入51la`,
+        )
         injectAnalytics()
       } else {
-        console.log(`[隐私控制] 用户仅接受必要Cookie(必要:1,分析:0,回放:${replayEnabled ? 1 : 0})`)
+        console.log(
+          `[隐私控制] 用户仅接受必要Cookie(必要:1,分析:0,回放:${replayEnabled ? 1 : 0},错误诊断:${errorsEnabled ? 1 : 0})`,
+        )
       }
       if (replayEnabled) {
         console.log('[隐私控制] 注入Umami回放')
@@ -162,7 +170,8 @@ export default {
     function handleAgree() {
       analyticsChecked.value = true
       replayChecked.value = true
-      applyConsent(true, true)
+      errorsChecked.value = true
+      applyConsent(true, true, true)
     }
 
     function handleManageCookie() {
@@ -170,13 +179,14 @@ export default {
     }
 
     function handleSaveSettings() {
-      applyConsent(analyticsChecked.value, replayChecked.value)
+      applyConsent(analyticsChecked.value, replayChecked.value, errorsChecked.value)
     }
 
     function handleAcceptAllInModal() {
       analyticsChecked.value = true
       replayChecked.value = true
-      applyConsent(true, true)
+      errorsChecked.value = true
+      applyConsent(true, true, true)
     }
 
     function handleCloseModal() {
@@ -195,6 +205,7 @@ export default {
       necessaryChecked: ref(true),
       analyticsChecked,
       replayChecked,
+      errorsChecked,
       WarningShield20Regular,
       Checkmark24Filled,
       Settings24Regular,
@@ -323,6 +334,20 @@ export default {
           帮助我们了解访问者如何使用网站以及遇到的问题，以便改进用户体验。
           <ul class="cookie-list">
             <li>Umami Replay - 匿名化回放统计，页面文字与输入内容均在浏览器端遮蔽</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- 错误诊断 -->
+      <div class="cookie-section">
+        <div class="cookie-header">
+          <NCheckbox v-model:checked="errorsChecked" />
+          <span class="cookie-title">错误诊断</span>
+        </div>
+        <div class="cookie-detail">
+          页面出错时上报诊断信息，帮助我们复现并修复问题；不采集表单内容与登录凭据。
+          <ul class="cookie-list">
+            <li>Umami Errors - 异常消息与堆栈、出错页面路径、浏览器与设备信息</li>
           </ul>
         </div>
       </div>

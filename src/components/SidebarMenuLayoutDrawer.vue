@@ -1,17 +1,15 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { NDrawer, NDrawerContent, NIcon } from 'naive-ui'
+import { NIcon } from 'naive-ui'
 import { ReOrderDotsVertical20Regular } from '@vicons/fluent'
 import AppButton from './ui/AppButton.vue'
-import SheetHandle from './ui/SheetHandle.vue'
+import AppDrawer from './ui/AppDrawer.vue'
 import { SIDEBAR_FIXED_ITEM_MAP, SIDEBAR_MORE_ITEM } from '../config/sidebarFixedItems.js'
 import {
   resetSidebarMenuLayout,
   setSidebarMenuLayout,
   sidebarMenuLayout,
 } from '../composables/useSidebarMenuLayout.js'
-import { useIsMobile } from '../composables/useIsMobile.js'
-import { useMobileSheet } from '../composables/useMobileSheet.js'
 import { usePWAInstall } from '../composables/usePWAInstall'
 import { createDragSortable } from '../utils/sortable.js'
 
@@ -25,16 +23,11 @@ const props = defineProps({
 })
 const emit = defineEmits(['update:show'])
 
-const { isMobile } = useIsMobile()
-const { mobile, sheetPlacement, sheetWidth, sheetHeight, sheetHeaderStyle, sheetStyle } =
-  useMobileSheet(isMobile, {
-    width: 400,
-    desktopStyle: {
-      background: 'var(--background)',
-      borderLeft: '1px solid var(--border)',
-      boxShadow: 'var(--shadow-drawer)',
-    },
-  })
+const DESKTOP_STYLE = {
+  background: 'var(--background)',
+  borderLeft: '1px solid var(--border)',
+  boxShadow: 'var(--shadow-drawer)',
+}
 
 // 与侧边栏同序：常驻入口在前，「更多」分组行其后，折进分组的入口缩进排在它之后。
 // 侧边栏不渲染的入口（已装成 PWA 的安装项）这里也不出现，保持两边看到的是同一份菜单
@@ -126,24 +119,16 @@ onBeforeUnmount(destroySortable)
 </script>
 
 <template>
-  <NDrawer
+  <AppDrawer
     :show="show"
-    :placement="sheetPlacement"
-    :width="sheetWidth"
-    :height="sheetHeight"
-    :style="sheetStyle"
-    :z-index="2100"
+    title="侧边栏菜单"
+    :width="400"
     :auto-focus="false"
+    :desktop-style="DESKTOP_STYLE"
+    :body-content-style="{ padding: '0' }"
+    :footer-style="{ padding: '0' }"
     @update:show="emit('update:show', $event)"
   >
-    <SheetHandle v-if="mobile" :show="show" @close="emit('update:show', false)" />
-    <NDrawerContent
-      title="侧边栏菜单"
-      closable
-      :body-content-style="{ padding: '0' }"
-      :footer-style="{ padding: '0' }"
-      :header-style="sheetHeaderStyle"
-    >
       <div class="layout-body">
         <ul ref="listEl" class="menu-list">
           <li
@@ -186,8 +171,7 @@ onBeforeUnmount(destroySortable)
           </AppButton>
         </div>
       </template>
-    </NDrawerContent>
-  </NDrawer>
+  </AppDrawer>
 </template>
 
 <style scoped>

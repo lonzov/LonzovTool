@@ -5,7 +5,8 @@ import HomeView from '../components/HomeView.vue'
 import OfflineDiagnostic from '../components/OfflineDiagnostic.vue'
 import { getDiscreteMessage } from '../utils/discreteMessage'
 import { startLoading, finishLoading } from '../utils/loadingBar'
-import { useConsoleAuth } from '../console/consoleAuth.js'
+import { sanitizeRedirect } from '../utils/redirectTarget.js'
+import { hasSessionHint } from '../account/accountAuth.js'
 
 // 下载页快照：slug → 快照条目，用于 SEO 与静态路由
 import downloadsSnapshot from '../data/downloads.json'
@@ -179,13 +180,63 @@ const TOOL_META_MAP = {
 const DOCS_META_MAP = {
   privacy: {
     title: '隐私政策 - 小舟工具箱',
-    description: '小舟工具箱隐私政策，说明网站的数据收集、使用及存储方式。',
-    keywords: '小舟工具箱,隐私政策,数据保护,用户隐私,Cookie设置,Minecraft工具',
+    description: '小舟工具箱隐私政策，说明个人信息处理方式、第三方服务、Cookie 与保存期限。',
+    keywords: '小舟工具箱,隐私政策,个人信息,数据保护,用户隐私,Cookie设置,Minecraft工具',
+  },
+  terms: {
+    title: '用户协议 - 小舟工具箱',
+    description: '小舟工具箱用户协议：账号注册与使用、行为规范、内容提交、注销与责任说明。',
+    keywords: '小舟工具箱,用户协议,账号规则,注册,注销,使用规范',
+  },
+  account: {
+    title: '账号与等级 - 小舟工具箱',
+    description: '小舟工具箱账号说明：账号能力、等级权益、插件提交配额与昵称规则。',
+    keywords: '小舟工具箱,账号,注册,账号等级,插件提交配额',
   },
   dev: {
     title: '开发文档 - 小舟工具箱',
     description: '小舟工具箱开发文档，面向第三方开发者，包含 URL 参数等说明，提升双方用户体验。',
     keywords: '小舟工具箱,文档,开发文档,开发规范,URL参数,第三方开发,Minecraft工具',
+  },
+  'plugin-dev': {
+    title: '插件开发 · 快速开始 - 小舟工具箱',
+    description: 'T显编辑器插件开发教程第一篇：插件是什么，用 Hello World 写出第一个能运行的插件。',
+    keywords: '小舟工具箱,T显编辑器,插件开发,Hello World,快速开始,插件教程',
+  },
+  'plugin-dev/parameters': {
+    title: '插件开发 · 参数 - 小舟工具箱',
+    description: 'T显编辑器插件开发教程：用参数表单让插件可配置，覆盖文本、数字、开关、取色器与下拉选择。',
+    keywords: '小舟工具箱,T显编辑器,插件开发,参数表单,fields,插件教程',
+  },
+  'plugin-dev/rawtext': {
+    title: '插件开发 · 元素 - 小舟工具箱',
+    description: 'T显编辑器插件开发教程：返回 rawtext 元素，混排玩家名、计分板与翻译键。',
+    keywords: '小舟工具箱,T显编辑器,插件开发,rawtext,元素,selector,score,translate',
+  },
+  'plugin-dev/display': {
+    title: '插件开发 · 展示 - 小舟工具箱',
+    description: 'T显编辑器插件开发教程：用 display.markdown 生成只展示、不写入文档的内容。',
+    keywords: '小舟工具箱,T显编辑器,插件开发,Markdown,展示,颜色参考表',
+  },
+  'plugin-dev/storage': {
+    title: '插件开发 · 存储 - 小舟工具箱',
+    description: 'T显编辑器插件开发教程：用字段持久化与 input.storage 记住用户上一次的输入。',
+    keywords: '小舟工具箱,T显编辑器,插件开发,持久化,storage,persist',
+  },
+  'plugin-dev/debug': {
+    title: '插件开发 · 调试 - 小舟工具箱',
+    description: 'T显编辑器插件开发教程：实时预览、console 调试与常见报错对照表。',
+    keywords: '小舟工具箱,T显编辑器,插件开发,调试,报错,console',
+  },
+  'plugin-dev/publish': {
+    title: '插件开发 · 上架 - 小舟工具箱',
+    description: 'T显编辑器插件开发教程：打包 zip、清单字段、开源声明与提交上架插件市场。',
+    keywords: '小舟工具箱,T显编辑器,插件开发,打包,manifest,插件市场,上架',
+  },
+  'plugin-dev/api': {
+    title: '插件开发 · 接口列表 - 小舟工具箱',
+    description: 'T显编辑器插件接口速查：包格式、清单字段、参数表单、generate 返回值、rawtext 元素、storage 与运行限制。',
+    keywords: '小舟工具箱,T显编辑器,插件接口,manifest,fields,rawtext,storage,插件开发文档',
   },
   faq: {
     title: '常见问题 - 小舟工具箱',
@@ -242,21 +293,39 @@ const ConsolePeople = () => import('../console/pages/ConsolePeople.vue')
 const ConsoleDownloads = () => import('../console/pages/ConsoleDownloads.vue')
 const ConsoleLogs = () => import('../console/pages/ConsoleLogs.vue')
 const ConsoleSubmissions = () => import('../console/pages/ConsoleSubmissions.vue')
+const ConsolePlugins = () => import('../console/pages/ConsolePlugins.vue')
 const ConsoleFeedback = () => import('../console/pages/ConsoleFeedback.vue')
 const ConsoleAccounts = () => import('../console/pages/ConsoleAccounts.vue')
-const ConsoleAccount = () => import('../console/pages/ConsoleAccount.vue')
+const ConsoleInvites = () => import('../console/pages/ConsoleInvites.vue')
+const ConsoleStats = () => import('../console/pages/ConsoleStats.vue')
+const ConsoleMembers = () => import('../console/pages/ConsoleMembers.vue')
 const ConsoleSystem = () => import('../console/pages/ConsoleSystem.vue')
 const ConsoleSystemAssets = () => import('../console/pages/ConsoleSystemAssets.vue')
 const ConsoleSystemTasks = () => import('../console/pages/ConsoleSystemTasks.vue')
 const ConsoleSystemSettings = () => import('../console/pages/ConsoleSystemSettings.vue')
-const ConsoleLogin = () => import('../console/pages/ConsoleLogin.vue')
+const ConsoleLogin = () => import('../console/pages/ConsoleElevate.vue')
 const DevOptionsView = () => import('../views/DevOptionsView.vue')
+const AccountAuthView = () => import('../account/pages/AuthView.vue')
+const AccountForgotView = () => import('../account/pages/ForgotPasswordView.vue')
+const AccountLayout = () => import('../account/AccountLayout.vue')
+const AccountCenterView = () => import('../account/pages/AccountCenterView.vue')
+const AccountSubmissionsView = () => import('../account/pages/AccountSubmissionsView.vue')
 
 // 已知的文档页面路径（具体静态路由，用于 SSG 预渲染）
 const KNOWN_DOCS = [
   { slug: 'privacy', meta: DOCS_META_MAP.privacy },
+  { slug: 'terms', meta: DOCS_META_MAP.terms },
+  { slug: 'account', meta: DOCS_META_MAP.account },
   { slug: 'faq', meta: DOCS_META_MAP.faq },
   { slug: 'dev', meta: DOCS_META_MAP.dev },
+  { slug: 'plugin-dev', meta: DOCS_META_MAP['plugin-dev'] },
+  { slug: 'plugin-dev/parameters', meta: DOCS_META_MAP['plugin-dev/parameters'] },
+  { slug: 'plugin-dev/rawtext', meta: DOCS_META_MAP['plugin-dev/rawtext'] },
+  { slug: 'plugin-dev/display', meta: DOCS_META_MAP['plugin-dev/display'] },
+  { slug: 'plugin-dev/storage', meta: DOCS_META_MAP['plugin-dev/storage'] },
+  { slug: 'plugin-dev/debug', meta: DOCS_META_MAP['plugin-dev/debug'] },
+  { slug: 'plugin-dev/publish', meta: DOCS_META_MAP['plugin-dev/publish'] },
+  { slug: 'plugin-dev/api', meta: DOCS_META_MAP['plugin-dev/api'] },
   { slug: 'promotion', meta: DOCS_META_MAP.promotion },
   { slug: 'third-party', meta: DOCS_META_MAP['third-party'] },
 ]
@@ -299,10 +368,10 @@ export const routes = [
       keywords: '小舟工具箱,项目文档,使用指南,隐私政策',
     },
   },
-  // 已知文档页的具体静态路由（SSG 预渲染）
+  // 已知文档页的具体静态路由（SSG 预渲染）；插件开发文档的子页路径带斜杠，路由名换成短横线
   ...KNOWN_DOCS.map(({ slug, meta }) => ({
     path: `/docs/${slug}`,
-    name: `docs-${slug}`,
+    name: `docs-${slug.replace(/\//g, '-')}`,
     component: DocsView,
     props: { docName: slug },
     meta,
@@ -392,6 +461,52 @@ export const routes = [
       keywords: '小舟工具箱,设置,主题模式,偏好设置',
     },
   },
+  // 访客账号：登录、注册、找回密码、账号中心。三者与 /console 同款处理，
+  // 不参与预渲染也不进 sitemap（见 vite.config.js 的 includedRoutes 与 scripts/generate-seo.js）。
+  {
+    path: '/login',
+    name: 'login',
+    component: AccountAuthView,
+    meta: {
+      title: '登录 - 小舟工具箱',
+    },
+  },
+  // 登录与注册共用一页，注册状态用片段标识区分；旧地址保留跳转，邀请链接与书签不会断
+  {
+    path: '/register',
+    name: 'register',
+    redirect: (to) => ({ path: '/login', hash: '#register', query: to.query }),
+  },
+  {
+    path: '/forgot',
+    name: 'forgot-password',
+    component: AccountForgotView,
+    meta: {
+      title: '找回密码 - 小舟工具箱',
+    },
+  },
+  {
+    path: '/account',
+    component: AccountLayout,
+    children: [
+      {
+        path: '',
+        name: 'account',
+        component: AccountCenterView,
+        meta: {
+          title: '账号中心 - 小舟工具箱',
+        },
+      },
+      {
+        path: 'submissions',
+        name: 'account-submissions',
+        component: AccountSubmissionsView,
+        meta: {
+          title: '我的提交 - 小舟工具箱',
+        },
+      },
+    ],
+  },
   // 控制台：仅客户端使用，不参与预渲染（includedRoutes 在 vite.config.js）也不进 sitemap
   // （见 scripts/generate-seo.js 的 DISALLOW_PATHS）。子页面在 ConsoleLayout 的 children 下登记。
   // 登录页与控制台布局同级：未登录时不该注册控制台目录，登录后由守卫送回 /console。
@@ -400,7 +515,7 @@ export const routes = [
     name: 'console-login',
     component: ConsoleLogin,
     meta: {
-      title: '控制台登录 - 小舟工具箱',
+      title: '验证身份 - 小舟工具箱',
     },
   },
   {
@@ -478,6 +593,20 @@ export const routes = [
           permission: 'cards.review',
         },
       },
+      // 账号中心已迁到公开站：旧地址保留为跳转，避免书签与旧链接落进 404
+      {
+        path: 'account',
+        redirect: '/account',
+      },
+      {
+        path: 'plugins',
+        name: 'console-plugins',
+        component: ConsolePlugins,
+        meta: {
+          title: '插件市场审核 - 控制台 - 小舟工具箱',
+          permission: 'plugins.review',
+        },
+      },
       {
         path: 'feedback',
         name: 'console-feedback',
@@ -488,11 +617,31 @@ export const routes = [
         },
       },
       {
-        path: 'account',
-        name: 'console-account',
-        component: ConsoleAccount,
+        path: 'members',
+        name: 'console-members',
+        component: ConsoleMembers,
         meta: {
-          title: '我的账号 - 控制台 - 小舟工具箱',
+          title: '访客账号 - 控制台 - 小舟工具箱',
+          permission: 'members.manage',
+        },
+      },
+      {
+        path: 'invites',
+        name: 'console-invites',
+        component: ConsoleInvites,
+        meta: {
+          title: '邀请码 - 控制台 - 小舟工具箱',
+          permission: 'members.manage',
+        },
+      },
+      {
+        path: 'stats',
+        name: 'console-stats',
+        component: ConsoleStats,
+        meta: {
+          title: '运营统计 - 控制台 - 小舟工具箱',
+          // 各模块由接口按权限下发，命中任一权限即可进入页面
+          permissions: ['members.manage', 'cards.review', 'feedback.manage', 'plugins.review'],
         },
       },
       {
@@ -558,8 +707,8 @@ export const routes = [
             name: 'console-system-logs',
             component: ConsoleLogs,
             meta: {
-              title: '管理日志 - 系统设置 - 控制台 - 小舟工具箱',
-              headerTitle: '管理日志',
+              title: '审计日志 - 系统设置 - 控制台 - 小舟工具箱',
+              headerTitle: '审计日志',
               headerDescription: '',
               headerIcon: History24Regular,
               permission: 'logs.read',
@@ -612,58 +761,52 @@ export const routes = [
 export { resolveToolMeta, resolveDocsMeta, resolveDownloadMeta }
 export default routes
 
-/** 路径里出现控制字符说明不是正常路由，浏览器/终端可能按各自方式截断 */
-function hasControlCharacter(value) {
-  for (let i = 0; i < value.length; i++) {
-    const code = value.charCodeAt(i)
-    if (code < 0x20 || code === 0x7f) return true
-  }
-  return false
-}
-
-/**
- * 登录成功后的回跳参数只允许站内绝对路径。
- * 反斜杠会被部分浏览器当成斜杠，`//` 与带协议的值都会离开本站，一律回落到控制台概览。
- * @param {unknown} value route.query.redirect
- * @param {string} [fallback] 非法值时的回落路径
- */
-function sanitizeConsoleRedirect(value, fallback = '/console') {
-  if (typeof value !== 'string') return fallback
-  const target = value.trim()
-  if (!target.startsWith('/') || target.startsWith('//')) return fallback
-  if (target.includes('\\') || hasControlCharacter(target)) return fallback
-  return target
-}
-
 /**
  * 为给定 router 实例附加导航守卫（顶部加载条 + SEO head）
  * ViteSSG 回调中调用此函数，客户端/SSR 共用
  */
 export function setupRouterGuards(router) {
-  // 控制台访问控制：没有本地账号痕迹时直接去登录页。
-  // 这里判断的只是本地痕迹（非凭证），伪造它也进不了数据 —— 控制台外壳挂载时会向
-  // GET /api/v1/console/me 确认会话，服务端不认就送回登录页。
+  // 账号中心要求已登录：这里只看服务端下发的提示 Cookie（非凭证），真正的鉴权在接口侧，
+  // 伪造它最多让页面自己请求失败并回到登录页。
+  router.beforeEach((to, from, next) => {
+    if (to.path === '/login' && to.query.redirect !== undefined) {
+      // 非法回跳参数在进入登录页前就地规范化，页面读取时不需要再判一次
+      const redirect = sanitizeRedirect(to.query.redirect, '/account')
+      if (redirect !== to.query.redirect) {
+        next({ path: '/login', query: { ...to.query, redirect } })
+        return
+      }
+    }
+
+    if (!to.path.startsWith('/account')) {
+      next()
+      return
+    }
+    if (!hasSessionHint()) {
+      next({ path: '/login', query: { redirect: to.fullPath } })
+      return
+    }
+    next()
+  })
+
+  // 控制台访问控制：没有会话痕迹直接去登录页，有痕迹但未提权由提权页处理。
+  // 两者恢复动作不同，所以不能都送回登录页。
   router.beforeEach((to, from, next) => {
     if (!to.path.startsWith('/console')) { next(); return }
 
-    const { isAuthenticated } = useConsoleAuth()
     const isLoginRoute = to.path === '/console/login'
+    const signedIn = hasSessionHint()
 
-    // 非法回跳参数在进入登录页前就地规范化，页面读取时不需要再判一次
     if (isLoginRoute && to.query.redirect !== undefined) {
-      const redirect = sanitizeConsoleRedirect(to.query.redirect)
+      const redirect = sanitizeRedirect(to.query.redirect, '/console')
       if (redirect !== to.query.redirect) {
         next({ path: '/console/login', query: { ...to.query, redirect } })
         return
       }
     }
 
-    if (!isAuthenticated.value && !isLoginRoute) {
-      next({ path: '/console/login', query: { redirect: to.fullPath } })
-      return
-    }
-    if (isAuthenticated.value && isLoginRoute) {
-      next({ path: '/console' })
+    if (!signedIn && !isLoginRoute) {
+      next({ path: '/login', query: { redirect: to.fullPath } })
       return
     }
     next()
@@ -769,4 +912,3 @@ export function createRouterInstance() {
 // vite-ssg 在 SSR 构建时使用 createMemoryHistory，不依赖此实例
 const router = typeof window !== 'undefined' ? createRouterInstance() : null
 export { router }
-
