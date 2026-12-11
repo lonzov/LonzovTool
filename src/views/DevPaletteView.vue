@@ -9,6 +9,7 @@ import {
   NCascader,
   NTooltip,
   NDropdown,
+  NPopconfirm,
   NIcon,
   darkTheme,
   lightTheme,
@@ -100,6 +101,8 @@ const TOKEN_GROUPS = [
       'warning-foreground',
       'success',
       'success-foreground',
+      'info',
+      'important',
     ],
   },
   // 阴影不在这里展示：它的值是 box-shadow 文本，按色块渲染会是空白，
@@ -466,6 +469,12 @@ const neutralSwatches = computed(() => Object.entries(neutral))
                 <NDropdown :options="dropdownOptions">
                   <AppButton variant="outline" size="sm">下拉菜单</AppButton>
                 </NDropdown>
+                <NPopconfirm>
+                  <template #trigger>
+                    <AppButton variant="outline" size="sm">气泡确认</AppButton>
+                  </template>
+                  确认执行这个操作吗？
+                </NPopconfirm>
               </div>
             </div>
           </NConfigProvider>

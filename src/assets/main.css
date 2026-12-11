@@ -110,7 +110,8 @@ html[data-motion='reduced'] .n-modal-mask {
 html[data-motion='reduced'] .n-base-select-menu,
 html[data-motion='reduced'] .n-select-menu,
 html[data-motion='reduced'] .n-dropdown-menu,
-html[data-motion='reduced'] .n-cascader-menu {
+html[data-motion='reduced'] .n-cascader-menu,
+html[data-motion='reduced'] .n-popover.n-popconfirm {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
   background-color: var(--popover) !important;
@@ -214,6 +215,13 @@ button {
 .app-btn[aria-disabled='true'] {
   opacity: var(--app-btn-disabled-opacity);
   cursor: default;
+}
+
+.app-btn--2xs {
+  --app-btn-height: var(--button-height-2xs);
+  --app-btn-padding-x: var(--button-padding-x-2xs);
+  --app-btn-font-size: var(--button-font-size-2xs);
+  --app-btn-icon-size: var(--button-icon-size-2xs);
 }
 
 .app-btn--xs {
@@ -579,11 +587,14 @@ button {
 }
 
 /* ===== Naive 浮层的毛玻璃 =====
-   下拉类浮层统一半透明底色 + 背景模糊，底色由主题映射到 --popover-glass。
+   下拉类浮层与气泡确认统一半透明底色 + 背景模糊，底色由主题映射到 --popover-glass。
    模糊只能写在这里：菜单被 teleport 到 body，组件作用域够不到，Naive 也没有
    为 backdrop-filter 开放主题变量。描边一并收口，避免每个用到下拉的组件各写一遍。
 
-   带二级菜单的父级不能直接用元素自身的 backdrop-filter，见下方「二级下拉的父级菜单」。 */
+   Popconfirm 没有内部菜单元素，气泡就是 .n-popover 本身（Naive 给它追加 popconfirm 类）。
+   它的描边与底色一样要跟随所在 NConfigProvider 的深浅主题取值，所以用主题的内阴影表达
+   （见 naive-theme.js），这里只管模糊。带二级菜单的父级不能直接用元素自身的
+   backdrop-filter，见下方「二级下拉的父级菜单」。 */
 .n-select-menu,
 .n-base-select-menu,
 .n-dropdown-menu,
@@ -593,18 +604,51 @@ button {
   backdrop-filter: blur(20px);
 }
 
+.n-popover.n-popconfirm {
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+}
+
 /* 不支持背景模糊的环境回落到实色浮层：半透明底直接叠在页面上，文字会被下面的内容糊住 */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .n-select-menu,
   .n-base-select-menu,
   .n-dropdown-menu,
-  .n-cascader-menu {
+  .n-cascader-menu,
+  .n-popover.n-popconfirm {
     background-color: var(--popover) !important;
   }
 
   .nested-glass-menu::before {
     background-color: var(--popover) !important;
   }
+}
+
+/* ===== 气泡确认的操作按钮 =====
+   NPopconfirm 的按钮由 Naive 内部渲染，拿不到 AppButton。配色走 Button 主题的 primary
+   分组（见 naive-theme.js），这里只补主题变量表达不了的部分：圆角、hover 透明度、聚焦环。
+   缺的变体：Popconfirm 没有按钮样式 prop，Naive 也没有按组件作用域覆盖 Button 主题的入口。 */
+.n-popconfirm__action .n-button {
+  border-radius: var(--radius-sm);
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease,
+    opacity 0.2s ease;
+}
+
+.n-popconfirm__action .n-button__state-border {
+  transition: border-color 0.2s ease;
+}
+
+.n-popconfirm__action .n-button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* 与 .app-btn--fill 的 hover 一致：不提亮、不变色，整体降到 85% */
+.n-popconfirm__action .n-button--primary-type:not(.n-button--disabled):hover {
+  opacity: 0.85;
 }
 
 /* ===== 二级下拉的父级菜单 =====

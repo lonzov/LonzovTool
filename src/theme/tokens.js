@@ -1,4 +1,4 @@
-import { neutral, highlight, destructive, warning, success, alpha } from './palette.js'
+import { neutral, highlight, destructive, warning, success, syntax, alpha } from './palette.js'
 
 const BLACK = '#000000'
 
@@ -61,6 +61,20 @@ const lightTokens = {
   'warning-foreground': neutral[1000],
   success: success.light,
   'success-foreground': neutral[0],
+  // 文档标注块的信息（蓝）与重要（紫）档位：取代码语法色相里饱和度适中的两支，
+  // 与上面四类一起凑齐五档状态色，不再另立两套色阶
+  info: syntax.light.title,
+  important: syntax.light.keyword,
+
+  // 代码语法高亮：与 Naive Code/Atom One 同色相
+  'syntax-comment': syntax.light.comment,
+  'syntax-keyword': syntax.light.keyword,
+  'syntax-tag': syntax.light.tag,
+  'syntax-literal': syntax.light.literal,
+  'syntax-string': syntax.light.string,
+  'syntax-builtin': syntax.light.builtin,
+  'syntax-attr': syntax.light.attr,
+  'syntax-title': syntax.light.title,
 
   // 阴影
   'shadow-sm': `0 1px 2px ${alpha(BLACK, 0.04)}`,
@@ -113,6 +127,18 @@ const darkTokens = {
   'warning-foreground': neutral[1000],
   success: success.dark,
   'success-foreground': neutral[1000],
+  info: syntax.dark.title,
+  important: syntax.dark.keyword,
+
+  // 代码语法高亮：与 Naive Code/Atom One 同色相
+  'syntax-comment': syntax.dark.comment,
+  'syntax-keyword': syntax.dark.keyword,
+  'syntax-tag': syntax.dark.tag,
+  'syntax-literal': syntax.dark.literal,
+  'syntax-string': syntax.dark.string,
+  'syntax-builtin': syntax.dark.builtin,
+  'syntax-attr': syntax.dark.attr,
+  'syntax-title': syntax.dark.title,
 
   'shadow-sm': `0 1px 2px ${alpha(BLACK, 0.3)}`,
   'shadow-md': `0 2px 8px ${alpha(BLACK, 0.4)}`,
@@ -140,18 +166,22 @@ const staticTokens = {
   'radius-full': '9999px',
 
   // 通用按钮的尺寸与形状。页面不再写死高度/内边距，换主题时只改这一组。
+  'button-height-2xs': '20px',
   'button-height-xs': '26px',
   'button-height-sm': '30px',
   'button-height-md': '34px',
   'button-height-lg': '38px',
+  'button-padding-x-2xs': '6px',
   'button-padding-x-xs': '10px',
   'button-padding-x-sm': '14px',
   'button-padding-x-md': '16px',
   'button-padding-x-lg': '24px',
+  'button-font-size-2xs': '12px',
   'button-font-size-xs': '12px',
   'button-font-size-sm': '12px',
   'button-font-size-md': '14px',
   'button-font-size-lg': '15px',
+  'button-icon-size-2xs': '12px',
   'button-icon-size-xs': '14px',
   'button-icon-size-sm': '14px',
   'button-icon-size-md': '16px',

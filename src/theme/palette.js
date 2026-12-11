@@ -53,6 +53,33 @@ export const success = {
 }
 
 /**
+ * 代码语法色：与 Naive Code（Atom One）同一套色相，
+ * 供文档 Markdown 代码块和审核详情保持一致的高亮观感。
+ */
+export const syntax = {
+  light: {
+    comment: '#a0a1a7',
+    keyword: '#a626a4',
+    tag: '#e45649',
+    literal: '#0184bb',
+    string: '#50a14f',
+    builtin: '#c18401',
+    attr: '#986801',
+    title: '#4078f2',
+  },
+  dark: {
+    comment: '#5c6370',
+    keyword: '#c678dd',
+    tag: '#e06c75',
+    literal: '#56b6c2',
+    string: '#98c379',
+    builtin: '#e6c07b',
+    attr: '#d19a66',
+    title: '#61aeee',
+  },
+}
+
+/**
  * 把 hex 与 alpha 合成 rgba 字符串。
  * 不用 color-mix() 是为了兼容性 —— 老浏览器会让整条声明失效，而 rgba 不会。
  * @param {string} hex 形如 #RRGGBB 或 #RGB

@@ -19,7 +19,7 @@ const props = defineProps({
   size: {
     type: String,
     default: 'md',
-    validator: (value) => ['xs', 'sm', 'md', 'lg'].includes(value),
+    validator: (value) => ['2xs', 'xs', 'sm', 'md', 'lg'].includes(value),
   },
   shape: {
     type: String,

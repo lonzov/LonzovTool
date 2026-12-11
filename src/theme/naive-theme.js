@@ -191,11 +191,13 @@ const baseOverrides = {
     rippleColor: 'var(--ripple)',
     rippleColorPrimary: 'var(--ripple)',
 
-    // primary 类型沿用项目既有观感：静止是二级文字色，交互时收敛到一级文字色
-    colorPrimary: 'var(--muted-foreground)',
-    colorHoverPrimary: 'var(--foreground)',
-    colorPressedPrimary: 'var(--foreground)',
-    colorFocusPrimary: 'var(--foreground)',
+    // primary 类型跟 AppButton 的主操作同观感：实心 --primary。
+    // 日期面板的确认按钮仍在 DatePicker.peers.Button 里保留原来的灰阶映射；
+    // Naive 没有透明度变量，气泡确认 hover 的 85% 写在 main.css。
+    colorPrimary: 'var(--primary)',
+    colorHoverPrimary: 'var(--primary)',
+    colorPressedPrimary: 'var(--primary)',
+    colorFocusPrimary: 'var(--primary)',
     textColorPrimary: 'var(--primary-foreground)',
     textColorHoverPrimary: 'var(--primary-foreground)',
     textColorPressedPrimary: 'var(--primary-foreground)',
@@ -355,6 +357,23 @@ const baseOverrides = {
     borderRadius: 'var(--radius-md)',
   },
 
+  /* Popconfirm 的气泡直接承载按钮，与下拉菜单同属"小浮层 + 可点操作"，底色并入
+     --popover-glass 的毛玻璃族（模糊在 main.css）；文字、分割线、圆角沿用上面的 Popover 映射。
+     气泡由组件内部的 NPopover 绘制，颜色变量取自 Popover 主题，只能通过 peers.Popover
+     覆盖 —— 写在 Popconfirm 自身不参与气泡渲染。
+     描边同样只能在这里表达：气泡没有对应的边框主题变量，用 1px 内阴影代替，这样它和底色
+     一样跟随所在 NConfigProvider 的深浅主题取值。
+     气泡里的操作按钮是 Naive 内部按钮，配色走 Button 主题的 primary 分组，
+     圆角与 hover 透明度在 main.css 的「气泡确认的操作按钮」。 */
+  Popconfirm: {
+    peers: {
+      Popover: {
+        color: 'var(--popover-glass)',
+        boxShadow: 'inset 0 0 0 1px var(--popover-glass-border), var(--shadow-popover)',
+      },
+    },
+  },
+
   /* 日期面板的选中态：默认取 primaryColor 作底色、popoverColor 作文字色，
      而本项目的 primary 是灰阶强调色，落在日历上就是灰底白字，与其它组件
      "叠层底 + 前景色文字" 的选中态不一致。触发器是内嵌的 NInput，
@@ -375,6 +394,14 @@ const baseOverrides = {
     iconColor: 'var(--subtle-foreground)',
     iconColorDisabled: 'var(--disabled-foreground)',
     peers: {
+      // 面板里的确认是面板自己的收尾动作，不是页面主操作，沿用原来的灰阶映射，
+      // 不跟随 Button 主题改成的实心主操作样式
+      Button: {
+        colorPrimary: 'var(--muted-foreground)',
+        colorHoverPrimary: 'var(--foreground)',
+        colorPressedPrimary: 'var(--foreground)',
+        colorFocusPrimary: 'var(--foreground)',
+      },
       Input: {
         color: 'var(--input-background)',
         colorFocus: 'var(--input-background)',
@@ -493,10 +520,29 @@ const baseOverrides = {
     borderRadius: 'var(--radius-md)',
   },
 
+  /* 头像（uid 派生的透明 Identicon）统一用 --muted 当圆底。
+     Avatar 的 self 会按所在浮层分别取值：普通页面用 color，Modal 内用 colorModal，
+     Popover 内用 colorPopover —— 只覆盖 color 的话，弹窗里的头像仍会退回
+     card/avatarColor 合成色，所以三个都要写。 */
+  Avatar: {
+    color: 'var(--muted)',
+    colorModal: 'var(--muted)',
+    colorPopover: 'var(--muted)',
+  },
+
   // Divider 的颜色变量叫 color，没有 dividerColor
   Divider: {
     color: 'var(--border)',
     textColor: 'var(--muted-foreground)',
+  },
+
+  // Tabs 的标签承担区域标题，默认 14px 低于设计细则的三级标题下限
+  Tabs: {
+    tabFontSizeSmall: '15px',
+    tabFontSizeMedium: '15px',
+    tabFontSizeLarge: '16px',
+    tabFontWeight: '500',
+    tabFontWeightActive: '600',
   },
 }
 
