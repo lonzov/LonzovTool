@@ -54,7 +54,8 @@ async function fetchResource(resource) {
 }
 
 // qq 是只在本机维护的私密字段，公开接口有意不输出。快照整文件覆盖时必须按
-// 昵称把旧值合回去，否则每次构建都会静默清空它。
+// 昵称把旧值合回去，否则每次构建都会静默清空它；该字段只属于手动维护行，
+// 站内账号行没有 qq，不能沾到同名的旧值。
 function mergePrivateContributorFields(data) {
   const path = resolve(ROOT, SNAPSHOT_FILES.contributors.file)
   if (!existsSync(path)) return data
@@ -66,12 +67,12 @@ function mergePrivateContributorFields(data) {
   }
   const qqByName = new Map(
     (Array.isArray(existing) ? existing : [])
-      .filter((item) => item && item.name && item.qq)
+      .filter((item) => item && !item.uid && item.name && item.qq)
       .map((item) => [item.name, item.qq]),
   )
   if (qqByName.size === 0) return data
   return data.map((item) => {
-    const qq = item && qqByName.get(item.name)
+    const qq = item && !item.uid ? qqByName.get(item.name) : ''
     return qq ? { ...item, qq } : item
   })
 }

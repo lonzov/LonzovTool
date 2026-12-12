@@ -23,6 +23,7 @@ import { confirmDialog } from '../../composables/useConfirm.js'
 import { submitOnEnter } from '../../utils/enterSubmit.js'
 import { consoleFetch } from '../consoleRequest.js'
 import { useSensitiveTrust } from '../useSensitiveTrust.js'
+import { avatarDataUri } from '../../account/avatar.js'
 
 const { ensureTrust } = useSensitiveTrust()
 
@@ -62,7 +63,7 @@ const reordering = ref(false)
 const listEl = ref(null)
 let sortable = null
 
-const editor = ref({ show: false, kind: 'contributors', editing: false, id: 0 })
+const editor = ref({ show: false, kind: 'contributors', editing: false, id: 0, uid: 0 })
 const contributorForm = ref({ name: '', avatar: '', link: '', qq: '' })
 // 选中的头像先留在本地，保存时再上传（上传属于写操作，要跟保存一起过身份确认）
 const pendingAvatar = ref(null)
@@ -86,6 +87,20 @@ const avatarPreview = computed(() => {
   if (!value) return ''
   return value.startsWith('/') || /^https?:\/\//i.test(value) ? value : ''
 })
+
+/** 站内账号类共建者的头像由 uid 派生，与账号页、侧边栏账号卡一致；手动维护行仍用已上传的图片 */
+function contributorAvatar(row) {
+  return row.uid ? avatarDataUri(row.uid, 34) : row.avatar || ''
+}
+
+/** 账号类的昵称与头像跟随站内账号，编辑时只开放链接 */
+const editingAccountContributor = computed(
+  () =>
+    editor.value.kind === 'contributors' && editor.value.editing && Number(editor.value.uid) > 0,
+)
+const accountContributorAvatar = computed(() =>
+  editingAccountContributor.value ? avatarDataUri(editor.value.uid, 56) : '',
+)
 
 /** 列表里只露前三位与后两位：截图、投屏时不至于把整串 QQ 带出去。 */
 function maskQq(qq) {
@@ -218,7 +233,7 @@ function openCreate() {
   } else {
     donationForm.value = { dateAt: Date.now(), name: '', amount: '', note: '', link: '' }
   }
-  editor.value = { show: true, kind: tab.value, editing: false, id: 0 }
+  editor.value = { show: true, kind: tab.value, editing: false, id: 0, uid: 0 }
 }
 
 function openEdit(row) {
@@ -240,17 +255,26 @@ function openEdit(row) {
       link: row.link || '',
     }
   }
-  editor.value = { show: true, kind: tab.value, editing: true, id: row.id }
+  editor.value = {
+    show: true,
+    kind: tab.value,
+    editing: true,
+    id: row.id,
+    uid: Number(row.uid) || 0,
+  }
 }
 
 function validate() {
   const errors = {}
   if (editor.value.kind === 'contributors') {
     const form = contributorForm.value
-    if (!form.name.trim()) errors.name = '请填写昵称'
-    if (form.qq.trim() && !/^\d{5,12}$/.test(form.qq.trim())) errors.qq = 'QQ 号是 5-12 位数字'
-    if (!pendingAvatar.value && form.avatar.trim() && !avatarPreview.value) {
-      errors.avatar = '头像要填 http(s) 地址，或以 / 开头的站内路径'
+    // 账号类的昵称、头像、QQ 都由站内账号决定，前端不参与校验
+    if (!editingAccountContributor.value) {
+      if (!form.name.trim()) errors.name = '请填写昵称'
+      if (form.qq.trim() && !/^\d{5,12}$/.test(form.qq.trim())) errors.qq = 'QQ 号是 5-12 位数字'
+      if (!pendingAvatar.value && form.avatar.trim() && !avatarPreview.value) {
+        errors.avatar = '头像要填 http(s) 地址，或以 / 开头的站内路径'
+      }
     }
     if (form.link.trim() && !/^https?:\/\//i.test(form.link.trim())) {
       errors.link = '链接必须以 http:// 或 https:// 开头'
@@ -274,7 +298,7 @@ async function save() {
 
   const kind = editor.value.kind
   editorSaving.value = true
-  if (kind === 'contributors' && pendingAvatar.value) {
+  if (kind === 'contributors' && !editingAccountContributor.value && pendingAvatar.value) {
     try {
       // 上传损坏或尺寸不合规时这里就会失败，下面的写入不应发生
       const media = await uploadMediaImage('avatar', pendingAvatar.value)
@@ -288,21 +312,25 @@ async function save() {
     }
   }
 
-  const payload =
-    kind === 'contributors'
-      ? {
+  let payload
+  if (kind === 'contributors') {
+    payload = editingAccountContributor.value
+      ? { link: contributorForm.value.link.trim() }
+      : {
           name: contributorForm.value.name.trim(),
           avatar: contributorForm.value.avatar.trim(),
           link: contributorForm.value.link.trim(),
           qq: contributorForm.value.qq.trim(),
         }
-      : {
-          time: toSiteTime(donationForm.value.dateAt),
-          name: donationForm.value.name.trim(),
-          amount: donationForm.value.amount.trim(),
-          note: donationForm.value.note.trim(),
-          link: donationForm.value.link.trim(),
-        }
+  } else {
+    payload = {
+      time: toSiteTime(donationForm.value.dateAt),
+      name: donationForm.value.name.trim(),
+      amount: donationForm.value.amount.trim(),
+      note: donationForm.value.note.trim(),
+      link: donationForm.value.link.trim(),
+    }
+  }
 
   try {
     const url = editor.value.editing
@@ -477,7 +505,12 @@ onBeforeUnmount(() => {
 
             <template v-if="isContributor">
               <span class="person-avatar">
-                <img v-if="row.avatar" :src="row.avatar" :alt="row.name" loading="lazy" />
+                <img
+                  v-if="row.uid || row.avatar"
+                  :src="contributorAvatar(row)"
+                  :alt="row.name"
+                  loading="lazy"
+                />
                 <span v-else class="person-avatar-fallback">{{ row.name.slice(0, 1) }}</span>
               </span>
               <div class="person-main">
@@ -494,8 +527,8 @@ onBeforeUnmount(() => {
                 </a>
                 <span v-else class="person-sub person-sub--dim">未填写链接</span>
               </div>
-              <span class="person-qq" :class="{ 'person-qq--empty': !row.qq }">
-                {{ row.qq ? maskQq(row.qq) : '未填 QQ' }}
+              <span class="person-qq" :class="{ 'person-qq--empty': !row.uid && !row.qq }">
+                {{ row.uid ? `UID ${row.uid}` : maskQq(row.qq) || '未填 QQ' }}
               </span>
             </template>
 
@@ -568,7 +601,11 @@ onBeforeUnmount(() => {
         label-placement="top"
         @keydown.enter="submitOnEnter($event, save)"
       >
+        <NFormItem v-if="editingAccountContributor" label="昵称">
+          <span class="field-readonly">{{ contributorForm.name }}</span>
+        </NFormItem>
         <NFormItem
+          v-else
           label="昵称"
           required
           :validation-status="fieldErrors.name ? 'error' : undefined"
@@ -577,21 +614,26 @@ onBeforeUnmount(() => {
           <NInput v-model:value="contributorForm.name" maxlength="64" placeholder="展示在首页的名字" />
         </NFormItem>
         <NFormItem label="头像">
-          <div class="avatar-field">
-            <ImageUploadField
-              v-model="contributorForm.avatar"
-              v-model:pending-file="pendingAvatar"
-              :fallback="contributorForm.name.trim().slice(0, 1) || '头'"
-            />
+          <div v-if="editingAccountContributor" class="account-avatar-preview">
+            <img :src="accountContributorAvatar" :alt="contributorForm.name" />
           </div>
-          <NInput
-            v-model:value="contributorForm.avatar"
-            class="avatar-url"
-            maxlength="512"
-            placeholder="也可以直接填站内路径或 http(s) 图片地址"
-            :status="fieldErrors.avatar ? 'error' : undefined"
-          />
-          <p v-if="fieldErrors.avatar" class="field-error">{{ fieldErrors.avatar }}</p>
+          <template v-else>
+            <div class="avatar-field">
+              <ImageUploadField
+                v-model="contributorForm.avatar"
+                v-model:pending-file="pendingAvatar"
+                :fallback="contributorForm.name.trim().slice(0, 1) || '头'"
+              />
+            </div>
+            <NInput
+              v-model:value="contributorForm.avatar"
+              class="avatar-url"
+              maxlength="512"
+              placeholder="也可以直接填站内路径或 http(s) 图片地址"
+              :status="fieldErrors.avatar ? 'error' : undefined"
+            />
+            <p v-if="fieldErrors.avatar" class="field-error">{{ fieldErrors.avatar }}</p>
+          </template>
         </NFormItem>
         <NFormItem
           label="链接"
@@ -605,13 +647,17 @@ onBeforeUnmount(() => {
           />
         </NFormItem>
         <NFormItem
+          v-if="!editingAccountContributor"
           label="QQ"
           :validation-status="fieldErrors.qq ? 'error' : undefined"
           :feedback="fieldErrors.qq || undefined"
         >
           <NInput v-model:value="contributorForm.qq" maxlength="16" placeholder="可选，5-12 位数字" />
         </NFormItem>
-        <p class="field-hint">
+        <p v-if="editingAccountContributor" class="field-hint">
+          昵称与头像跟随站内账号，仅链接可修改。
+        </p>
+        <p v-else class="field-hint">
           QQ 只用于头像抓取与人工核对，不会公开显示。
         </p>
       </NForm>
@@ -898,6 +944,36 @@ a.person-sub:hover {
 
 .avatar-url {
   margin-top: 8px;
+}
+
+.account-avatar-preview {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  corner-shape: round;
+  background: var(--muted);
+  transition:
+    background-color 0.4s ease,
+    border-color 0.4s ease;
+}
+
+.account-avatar-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.field-readonly {
+  color: var(--foreground);
+  font-size: 0.875rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  transition: color 0.4s ease;
 }
 
 .date-input {

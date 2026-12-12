@@ -8,6 +8,7 @@ import { useLocalStats } from '../composables/useLocalStats.js'
 import { useFeedbackDrawer } from '../composables/useFeedbackDrawer.js'
 import { reduceMotion } from '../composables/useMotion.js'
 import { contributorsData, loadContributors } from '../composables/useSiteData.js'
+import { avatarDataUri } from '../account/avatar.js'
 import { usePageOutline } from '../composables/usePageOutline.js'
 
 const { stats, fetchStats, startInertia, stopInertia } = useAboutStats()
@@ -73,6 +74,20 @@ onMounted(async () => {
 watch(contributorsData, (list) => {
   if (list) contributors.value = list
 })
+
+/* 跑马灯的三份是同一实例内对同一批对象的重复渲染，实例级 Map 缓存即可避免重复构造 SVG */
+const marqueeAvatarCache = new Map()
+
+/* 头像地址：站内账号按 uid 派生 Identicon，手动维护行用手动填的图片地址 */
+function marqueeAvatar(item) {
+  if (!item) return ''
+  const key = item.uid ? `uid:${item.uid}` : item.avatar ? `url:${item.avatar}` : ''
+  if (!key) return ''
+  if (!marqueeAvatarCache.has(key)) {
+    marqueeAvatarCache.set(key, item.uid ? avatarDataUri(item.uid, 56) : item.avatar)
+  }
+  return marqueeAvatarCache.get(key)
+}
 
 /* 头像加载失败：用 name 首字兜底 */
 const failedAvatars = ref(new Set())
@@ -675,11 +690,11 @@ onMounted(() => {
                       rel="noopener noreferrer"
                     >
                       <img
-                        v-if="c.avatar && !avatarFailed(c.avatar)"
-                        :src="c.avatar"
+                        v-if="marqueeAvatar(c) && !avatarFailed(marqueeAvatar(c))"
+                        :src="marqueeAvatar(c)"
                         :alt="c.name"
                         loading="lazy"
-                        @error="onAvatarError(c.avatar)"
+                        @error="onAvatarError(marqueeAvatar(c))"
                       />
                       <span v-else class="av-text">{{ c.name ? c.name.charAt(0) : '?' }}</span>
                     </a>

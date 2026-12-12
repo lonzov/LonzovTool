@@ -92,6 +92,7 @@ const ACTION_LABELS = {
   'promo.update': '更新推广位',
   'promo.image': '更新推广位配图',
   'contributors.reorder': '调整共建者顺序',
+  'contributors.auto_add': '自动加入共建者',
   'donations.reorder': '调整打赏顺序',
 
   // 表单与审核
