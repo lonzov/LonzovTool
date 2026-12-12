@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { NForm, NFormItem, NIcon, NInput, NSwitch, useMessage } from 'naive-ui'
 import {
@@ -10,6 +10,7 @@ import {
   Dismiss24Regular,
   Edit24Regular,
   Open24Regular,
+  ReOrderDotsVertical16Regular,
 } from '@vicons/fluent'
 import AppButton from '../../components/ui/AppButton.vue'
 import AppModal from '../../components/ui/AppModal.vue'
@@ -17,6 +18,7 @@ import ConsolePanel from '../components/ConsolePanel.vue'
 import ConsoleSkeleton from '../components/ConsoleSkeleton.vue'
 import ImageUploadField from '../components/ImageUploadField.vue'
 import { submitOnEnter } from '../../utils/enterSubmit.js'
+import { createDragSortable } from '../../utils/sortable.js'
 import { uploadMediaImage } from '../mediaUpload.js'
 import { confirmDialog } from '../../composables/useConfirm.js'
 import { consoleFetch } from '../consoleRequest.js'
@@ -46,6 +48,11 @@ const fieldErrors = ref({})
 const saving = ref(false)
 // 封面图先留本地，保存时再上传
 const pendingIcon = ref(null)
+
+// 链接行用本地唯一键绑定，拖拽后 Vue 才能按数据顺序移动节点；该键不随保存提交
+const linkListEl = ref(null)
+let linkSortable = null
+let linkKeySeq = 0
 
 function emptyForm() {
   return {
@@ -116,13 +123,13 @@ function openEdit(page) {
     quark: page.quark || '',
     fileSize: page.fileSize || '',
     hidden: !!page.hidden,
-    links: (page.links || []).map((link) => ({ ...link })),
+    links: (page.links || []).map((link) => ({ ...link, _key: `link-${++linkKeySeq}` })),
   }
   editor.value = { show: true, editing: true, slug: page.slug }
 }
 
 function emptyLink() {
-  return { version: '', url: '', password: '' }
+  return { _key: `link-${++linkKeySeq}`, version: '', url: '', password: '' }
 }
 
 function addLink() {
@@ -132,6 +139,51 @@ function addLink() {
 function removeLink(index) {
   form.value.links.splice(index, 1)
 }
+
+function destroyLinkSortable() {
+  linkSortable?.destroy()
+  linkSortable = null
+}
+
+function setupLinkSortable() {
+  destroyLinkSortable()
+  if (!linkListEl.value) return
+  linkSortable = createDragSortable(linkListEl.value, {
+    handle: '.link-row__handle',
+    animation: 150,
+    ghostClass: 'link-row--ghost',
+    chosenClass: 'link-row--chosen',
+    onEnd: handleLinkDragEnd,
+  })
+}
+
+function handleLinkDragEnd(event) {
+  const { item, from, oldIndex, newIndex } = event
+  // Sortable 直接改了 DOM，Vue 的虚拟 DOM 并不知道：先原位还原，让顺序只由数据驱动，
+  // 否则 keyed diff 会按旧顺序计算节点移动，与外部改过的 DOM 打架
+  from.removeChild(item)
+  from.insertBefore(item, from.children[oldIndex] || null)
+  if (oldIndex === newIndex) return
+  const links = form.value.links
+  const [moved] = links.splice(oldIndex, 1)
+  links.splice(newIndex, 0, moved)
+}
+
+// 弹窗内容的挂载时机由 Naive 的显示指令决定，容器 ref 可能比开关晚一帧才有值
+watch(
+  [() => editor.value.show, linkListEl],
+  ([show, list], [prevShow, prevList]) => {
+    if (!show || !list) {
+      destroyLinkSortable()
+      return
+    }
+    if (prevShow === show && prevList === list) return
+    setupLinkSortable()
+  },
+  { flush: 'post' },
+)
+
+onBeforeUnmount(destroyLinkSortable)
 
 function validate() {
   const errors = {}
@@ -501,25 +553,30 @@ onMounted(load)
 
         <NFormItem label="下载链接" required :validation-status="fieldErrors.links ? 'error' : undefined">
           <div class="link-list">
-            <div v-for="(link, index) in form.links" :key="index" class="link-row">
-              <NInput v-model:value="link.version" maxlength="32" placeholder="版本" />
-              <NInput v-model:value="link.url" maxlength="512" placeholder="https://…" />
-              <NInput v-model:value="link.password" maxlength="32" placeholder="提取码（可空）" />
-              <AppButton
-                class="row-delete"
-                variant="outline"
-                size="xs"
-                icon-only
-                label="移除这一条"
-                :icon="Dismiss24Regular"
-                @click="removeLink(index)"
-              />
+            <div ref="linkListEl" class="link-rows">
+              <div v-for="(link, index) in form.links" :key="link._key" class="link-row">
+                <span class="link-row__handle" title="按住拖动调整顺序" aria-hidden="true">
+                  <NIcon :component="ReOrderDotsVertical16Regular" :size="16" />
+                </span>
+                <NInput v-model:value="link.version" maxlength="32" placeholder="版本" />
+                <NInput v-model:value="link.url" maxlength="512" placeholder="https://…" />
+                <NInput v-model:value="link.password" maxlength="32" placeholder="提取码（可空）" />
+                <AppButton
+                  class="row-delete"
+                  variant="outline"
+                  size="xs"
+                  icon-only
+                  label="移除这一条"
+                  :icon="Dismiss24Regular"
+                  @click="removeLink(index)"
+                />
+              </div>
             </div>
             <AppButton variant="outline" size="sm" :icon="Add24Regular" @click="addLink">
               添加一条
             </AppButton>
             <p v-if="fieldErrors.links" class="field-error">{{ fieldErrors.links }}</p>
-            <p class="field-hint">按填写顺序展示，最新的版本放最上面。</p>
+            <p class="field-hint">按列表顺序展示，最新的版本放最上面。</p>
           </div>
         </NFormItem>
 
@@ -754,11 +811,44 @@ onMounted(load)
   width: 100%;
 }
 
+.link-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .link-row {
   display: grid;
-  grid-template-columns: 96px minmax(0, 1fr) 120px 32px;
+  grid-template-columns: 22px 96px minmax(0, 1fr) 120px 32px;
   align-items: center;
   gap: 6px;
+}
+
+/* 拖拽中的占位块：留出位置并压低存在感，让插入点一眼可见 */
+.link-row--ghost {
+  opacity: 0.45;
+}
+
+.link-row--chosen {
+  border-radius: var(--radius-md);
+  background: var(--muted);
+}
+
+.link-row__handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 34px;
+  color: var(--subtle-foreground);
+  cursor: grab;
+  /* 触摸端在把手上起手即拖，不触发页面滚动 */
+  touch-action: none;
+  transition: color 0.2s ease;
+}
+
+.link-row__handle:hover {
+  color: var(--foreground);
 }
 
 .field-hint {
@@ -805,10 +895,10 @@ onMounted(load)
   }
 
   .link-row {
-    grid-template-columns: 80px minmax(0, 1fr) 32px;
+    grid-template-columns: 22px 80px minmax(0, 1fr) 32px;
   }
 
-  .link-row > :nth-child(3) {
+  .link-row > :nth-child(4) {
     display: none;
   }
 }
