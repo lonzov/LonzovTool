@@ -31,6 +31,11 @@ export function pluginIdentity(plugin) {
   return plugin?.identity || plugin?.id || ''
 }
 
+/** 市场安装的插件带完整 plugin_key（marketKey），本地导入为空 */
+export function isMarketInstalledPlugin(plugin) {
+  return Boolean(plugin?.marketKey)
+}
+
 // ========== 状态 ==========
 export const pluginList = ref([])
 export const pluginLoading = ref(false)

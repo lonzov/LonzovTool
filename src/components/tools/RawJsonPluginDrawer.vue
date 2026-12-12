@@ -15,8 +15,8 @@ import { buildPluginZip, downloadBlob } from '../../utils/pluginZip.js'
 import {
   pluginList, pluginTab, pluginDraft, pluginImportError, pluginInstalling, showPluginDrawer,
   pluginStorageFallback, clearPluginDraft, closePluginDrawer, findInstalledPlugin, getPluginSource,
-  installPlugin, installSamplePlugin, openPluginRun, pluginIdentity, setPluginDraftFromFile,
-  setPluginEnabled, uninstallPlugin,
+  installPlugin, installSamplePlugin, isMarketInstalledPlugin, openPluginRun, pluginIdentity,
+  setPluginDraftFromFile, setPluginEnabled, uninstallPlugin,
 } from '../../composables/useRawJsonPlugins.js'
 import {
   checkMarketUpdates, fetchMarket, installMarketPlugin, loadMarketPage, MARKET_PAGE_SIZE, marketActionFor,
@@ -134,6 +134,12 @@ function marketKeyOf(plugin) {
 function isLocalImport(plugin) {
   if (plugin.marketKey) return false
   return !marketItems.value.some(item => item.plugin_id === plugin.id)
+}
+
+/** 市场安装：新记录靠 marketKey；旧记录没有时，市场目录里有同名条目也按市场安装处理 */
+function isMarketInstalled(plugin) {
+  if (isMarketInstalledPlugin(plugin)) return true
+  return marketLoaded.value && !isLocalImport(plugin)
 }
 
 /** 已安装卡片补全市场作者信息；旧安装记录没有 marketKey 时按唯一同名回退 */
@@ -366,8 +372,12 @@ async function checkUpdates() {
   }
 }
 
-function submitPlugin(plugin) {
-  openPluginSubmit(plugin)
+async function submitPlugin(plugin) {
+  try {
+    await openPluginSubmit(plugin)
+  } catch (error) {
+    message.error(error?.message || '无法打开提交窗口')
+  }
 }
 </script>
 
@@ -596,6 +606,7 @@ function submitPlugin(plugin) {
                 :enabled="plugin.enabled !== false"
                 :has-update="marketUpdates.has(pluginIdentity(plugin))"
                 :local-import="marketLoaded && isLocalImport(plugin)"
+                :market-installed="isMarketInstalled(plugin)"
                 :show-changelog="marketUpdates.has(pluginIdentity(plugin)) && Boolean(marketUpdates.get(pluginIdentity(plugin))?.has_changelog)"
                 :busy="installingId === pluginIdentity(plugin)"
                 @run="runPlugin(plugin)"

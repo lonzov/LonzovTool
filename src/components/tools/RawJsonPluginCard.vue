@@ -28,6 +28,8 @@ const props = defineProps({
   marketAction: { type: String, default: 'install' },
   /** 已安装但不在当前市场列表里（本地导入或已下架） */
   localImport: { type: Boolean, default: false },
+  /** 从市场安装：不允许再提交到市场，提交入口置灰 */
+  marketInstalled: { type: Boolean, default: false },
   /** 有可用更新且远端带更新日志 */
   showChangelog: { type: Boolean, default: false },
 })
@@ -76,7 +78,13 @@ const menuOptions = computed(() => {
     // closed 声明禁止再分发，导出入口保留位置但置灰
     disabled: props.plugin.license === 'closed',
   })
-  options.push({ label: '提交到市场', key: 'submit', icon: menuIcon(ArrowUpload24Regular) })
+  options.push({
+    label: '提交到市场',
+    key: 'submit',
+    icon: menuIcon(ArrowUpload24Regular),
+    // 市场安装的是别人审核上架的版本，入口置灰说明原因比直接消失更清楚
+    disabled: props.marketInstalled,
+  })
   options.push({
     label: '卸载',
     key: 'remove',

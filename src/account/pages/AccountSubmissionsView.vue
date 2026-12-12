@@ -23,7 +23,7 @@ import AppDrawer from '../../components/ui/AppDrawer.vue'
 import AppModal from '../../components/ui/AppModal.vue'
 import ConsoleSkeleton from '../../console/components/ConsoleSkeleton.vue'
 import { confirmDialog } from '../../composables/useConfirm.js'
-import { pluginIdentity, pluginList } from '../../composables/useRawJsonPlugins.js'
+import { isMarketInstalledPlugin, pluginIdentity, pluginList } from '../../composables/useRawJsonPlugins.js'
 import { openPluginSubmit } from '../../composables/useRawJsonPluginMarket.js'
 import { accountFetch } from '../accountAuth.js'
 
@@ -320,7 +320,7 @@ async function resubmit(item) {
     detailOpen.value = false
     detailItem.value = null
   }
-  if (installed) {
+  if (installed && !isMarketInstalledPlugin(installed)) {
     await openPluginSubmit(installed)
     router.push('/c/raw-json')
     return

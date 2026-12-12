@@ -2,7 +2,7 @@ import { computed, ref } from 'vue'
 import { accountFetch } from '../account/accountRequest.js'
 import { compareVersions, normalizeManifest } from '../utils/pluginRuntime.js'
 import { solveDownloadChallenge } from '../utils/pluginDownloadProof.js'
-import { getPluginSource, installPlugin, pluginIdentity, pluginList } from './useRawJsonPlugins.js'
+import { getPluginSource, installPlugin, isMarketInstalledPlugin, pluginIdentity, pluginList } from './useRawJsonPlugins.js'
 
 /**
  * 插件市场：发现列表、搜索/筛选/分页、安装、检查更新与提交审核。
@@ -442,6 +442,10 @@ async function loadTierLimits() {
 }
 
 export async function openPluginSubmit(plugin) {
+  // 市场安装的是别人审核上架的版本，再提交一次等于把别人的作品挂到自己名下
+  if (isMarketInstalledPlugin(plugin)) {
+    throw new Error('从插件市场安装的插件不能提交到市场，请改为导入自己的插件包')
+  }
   submitTarget.value = plugin
   submitAccount.value = null
   submitError.value = ''
