@@ -1,10 +1,10 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
-import { NCascader, NCollapseTransition, NCode, NDrawer, NDrawerContent, NIcon, NInput, NPagination, NProgress, NSkeleton, NTooltip, useMessage } from 'naive-ui'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { NCascader, NCollapseTransition, NCode, NDynamicTags, NDrawer, NDrawerContent, NIcon, NInput, NPagination, NProgress, NSelect, NSkeleton, NTooltip, useMessage } from 'naive-ui'
 import {
-  ArrowClockwise24Regular, ArrowUndo24Regular, CheckmarkCircle24Regular, ChevronDown24Regular,
-  ChevronUp24Regular, DismissCircle24Regular, Filter24Regular, LockClosed24Regular,
-  PuzzlePiece24Regular,
+  ArrowClockwise24Regular, ArrowUndo24Regular, ArrowUpload24Regular, CheckmarkCircle24Regular,
+  ChevronDown24Regular, ChevronUp24Regular, Delete24Regular, DismissCircle24Regular,
+  Edit24Regular, Filter24Regular, LockClosed24Regular, PuzzlePiece24Regular, Search24Regular,
 } from '@vicons/fluent'
 import AppButton from '../../components/ui/AppButton.vue'
 import SheetHandle from '../../components/ui/SheetHandle.vue'
@@ -17,7 +17,9 @@ import { useMobileSheet } from '../../composables/useMobileSheet.js'
 import { consoleFetch } from '../consoleRequest.js'
 import { usePermissions } from '../usePermissions.js'
 import { useSensitiveTrust } from '../useSensitiveTrust.js'
-import { PLUGIN_LICENSE_MAP } from '../../utils/pluginRuntime.js'
+import { prepareIcon } from '../../utils/iconUpload.js'
+import { PLUGIN_LICENSES, PLUGIN_LICENSE_MAP } from '../../utils/pluginRuntime.js'
+import { clearReviewDraft, loadReviewDraft, saveReviewDraft } from '../pluginReviewDraft.js'
 
 const message = useMessage()
 const { ensureTrust } = useSensitiveTrust()
@@ -96,10 +98,8 @@ const emptyTitle = computed(() => {
   if (searching.value || hasActiveFilter.value) return '没有符合条件的插件'
   return filter.value === 'pending' ? '没有待审核的插件提交' : '没有符合状态的提交'
 })
-const emptyDesc = computed(() => (
-  searching.value || hasActiveFilter.value
-    ? '换个关键词或筛选条件再试。'
-    : '新的提交会出现在这里，审核通过后才会上架。'
+const activeFilterCount = computed(() => (
+  Number(Boolean(category.value)) + Number(Boolean(tag.value))
 ))
 
 const avatars = computed(() => new Map(items.value.map(item => [item.id, avatarDataUri(item.owner_uid, 28)])))
@@ -109,6 +109,32 @@ const detail = ref(null)
 const detailLoading = ref(false)
 const note = ref('')
 const acting = ref(false)
+
+const EDIT_FIELD_LABELS = {
+  name: '名称',
+  summary: '简介',
+  description: '详细说明',
+  category: '分类',
+  tags: '标签',
+  icon: '图标',
+  license: '开源声明',
+  changelog: '更新日志',
+  manifest: '清单',
+  source: '入口源码',
+}
+
+const editOpen = ref(false)
+const editForm = ref(createEditForm(null))
+const editRestored = ref(false)
+const iconBusy = ref(false)
+const iconInputRef = ref(null)
+let draftTimer = null
+// 打开详情时先重置表单再异步读草稿，期间不能让 watch 把草稿当成「已还原为原始值」清掉
+let draftWatchPaused = false
+
+const editDiffKeys = computed(() => diffEditKeys(detail.value, editForm.value))
+const hasEdits = computed(() => editDiffKeys.value.length > 0)
+const editDirtyLabels = computed(() => editDiffKeys.value.map(key => EDIT_FIELD_LABELS[key]))
 
 const banOpen = ref(false)
 const banTarget = ref({ uid: 0, label: '' })
@@ -452,14 +478,20 @@ function onDrawerShow(show) {
   if (!show) {
     stopAnalysisPoll()
     analysisRunning.value = false
+    flushDraftSave()
   }
 }
 
 async function openItem(item) {
+  await flushDraftSave()
   drawerOpen.value = true
   detail.value = item
   note.value = item.review_note || ''
   detailLoading.value = true
+  draftWatchPaused = true
+  editOpen.value = false
+  editRestored.value = false
+  resetEditForm(item)
   stopAnalysisPoll()
   analysis.value = null
   analysisJob.value = null
@@ -471,12 +503,206 @@ async function openItem(item) {
   try {
     detail.value = await consoleFetch(`/api/v1/console/plugins/${item.id}`)
     note.value = detail.value.review_note || ''
+    resetEditForm(detail.value)
+    await restoreReviewDraft(detail.value)
   } catch (error) {
     errorText.value = error?.message || '读取详情失败'
   } finally {
+    draftWatchPaused = false
     detailLoading.value = false
   }
 }
+
+function createEditForm(item) {
+  return {
+    name: item?.name || '',
+    summary: item?.summary || '',
+    description: item?.description || '',
+    category: item?.category || '',
+    tags: Array.isArray(item?.tags) ? [...item.tags] : [],
+    icon: item?.icon || '',
+    license: item?.license || '',
+    changelog: item?.changelog || '',
+    manifestText: item?.manifest ? JSON.stringify(item.manifest, null, 2) : '{}',
+    source: item?.source || '',
+  }
+}
+
+function resetEditForm(item) {
+  editForm.value = createEditForm(item)
+}
+
+function parseManifestText(text) {
+  try {
+    const value = JSON.parse(text)
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : null
+  } catch {
+    return null
+  }
+}
+
+function sameTags(left, right) {
+  return left.length === right.length && left.every((tag, index) => tag === right[index])
+}
+
+/** 逐字段与详情里的原始值比较，只把真正改过的字段交给后端 */
+function diffEditKeys(item, form) {
+  if (!item || !form) return []
+  const keys = []
+  if (form.name !== item.name) keys.push('name')
+  if (form.summary !== item.summary) keys.push('summary')
+  if (form.description !== (item.description || '')) keys.push('description')
+  if (form.category !== (item.category || '')) keys.push('category')
+  if (!sameTags(form.tags, item.tags || [])) keys.push('tags')
+  if (form.icon !== (item.icon || '')) keys.push('icon')
+  if (form.license !== (item.license || '')) keys.push('license')
+  if (form.changelog !== (item.changelog || '')) keys.push('changelog')
+  const manifest = parseManifestText(form.manifestText)
+  if (!manifest || JSON.stringify(manifest) !== JSON.stringify(item.manifest || {})) keys.push('manifest')
+  if (form.source !== (item.source || '')) keys.push('source')
+  return keys
+}
+
+function buildEditsPayload() {
+  const form = editForm.value
+  const keys = editDiffKeys.value
+  const edits = {}
+  if (keys.includes('name')) edits.name = form.name.trim()
+  if (keys.includes('summary')) edits.summary = form.summary.trim()
+  if (keys.includes('description')) edits.description = form.description.trim()
+  if (keys.includes('category')) edits.category = form.category.trim()
+  if (keys.includes('tags')) edits.tags = [...form.tags]
+  if (keys.includes('icon')) edits.icon = form.icon
+  if (keys.includes('license')) edits.license = form.license
+  if (keys.includes('changelog')) edits.changelog = form.changelog
+  if (keys.includes('manifest')) edits.manifest = parseManifestText(form.manifestText)
+  if (keys.includes('source')) edits.source = form.source
+  return edits
+}
+
+function validateEditForm() {
+  if (editDiffKeys.value.includes('manifest')) {
+    const manifest = parseManifestText(editForm.value.manifestText)
+    if (!manifest) {
+      message.error('清单不是合法的 JSON 对象')
+      return false
+    }
+    if (manifest.id !== detail.value.plugin_id || manifest.version !== detail.value.version) {
+      message.error('清单里的 id 与版本不能修改')
+      return false
+    }
+  }
+  if (!editForm.value.name.trim()) {
+    message.error('名称不能为空')
+    return false
+  }
+  if (!editForm.value.summary.trim()) {
+    message.error('简介不能为空')
+    return false
+  }
+  if (editDiffKeys.value.includes('source') && !editForm.value.source.trim()) {
+    message.error('入口源码不能为空')
+    return false
+  }
+  return true
+}
+
+function scheduleDraftSave() {
+  if (draftTimer) clearTimeout(draftTimer)
+  draftTimer = setTimeout(flushDraftSave, 500)
+}
+
+async function flushDraftSave() {
+  if (draftTimer) {
+    clearTimeout(draftTimer)
+    draftTimer = null
+  }
+  const item = detail.value
+  if (!item || !hasEdits.value) return
+  await saveReviewDraft(item.id, {
+    sha: item.state_sha256,
+    savedAt: Date.now(),
+    form: { ...editForm.value, tags: [...editForm.value.tags] },
+  })
+}
+
+async function restoreReviewDraft(item) {
+  const draft = await loadReviewDraft(item.id)
+  if (!draft || draft.sha !== item.state_sha256 || !draft.form) {
+    if (draft) await clearReviewDraft(item.id)
+    return
+  }
+  editForm.value = { ...createEditForm(item), ...draft.form }
+  editOpen.value = true
+  editRestored.value = true
+}
+
+async function clearDraft() {
+  if (draftTimer) {
+    clearTimeout(draftTimer)
+    draftTimer = null
+  }
+  if (detail.value) await clearReviewDraft(detail.value.id)
+}
+
+function discardEdits() {
+  resetEditForm(detail.value)
+  editRestored.value = false
+  clearDraft()
+}
+
+function triggerIconPick() {
+  iconInputRef.value?.click()
+}
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '')
+    reader.onerror = () => resolve('')
+    reader.readAsDataURL(file)
+  })
+}
+
+async function onIconFileChange(event) {
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  if (!file) return
+  iconBusy.value = true
+  try {
+    const prepared = await prepareIcon(file)
+    if (prepared.error) {
+      message.error(prepared.error)
+      return
+    }
+    const dataUrl = await readFileAsDataUrl(prepared.file)
+    if (!dataUrl) {
+      message.error('读取图片失败，请换一张')
+      return
+    }
+    editForm.value.icon = dataUrl
+  } finally {
+    iconBusy.value = false
+  }
+}
+
+function removeIcon() {
+  editForm.value.icon = ''
+}
+
+const licenseOptions = [
+  { label: '未声明', value: '' },
+  ...PLUGIN_LICENSES.map(item => ({ label: item.label, value: item.value })),
+]
+
+watch(editForm, () => {
+  if (draftWatchPaused || !detail.value) return
+  if (!hasEdits.value) {
+    clearDraft()
+    return
+  }
+  scheduleDraftSave()
+}, { deep: true })
 
 function stopAnalysisPoll() {
   if (analysisPollTimer) {
@@ -568,11 +794,34 @@ async function review(item, status) {
     message.warning('拒绝时请填写原因，提交者会看到这段说明')
     return
   }
+  const editing = hasEdits.value
+  if (status === 'rejected' && editing) {
+    const discard = await confirmDialog({
+      title: '拒绝后修改不会生效',
+      message: '拒绝会以作者原始提交为准，当前审核修改不会保存，草稿也会被清除且无法恢复。',
+      confirmText: '继续拒绝',
+      danger: true,
+    })
+    if (!discard) return
+    await clearDraft()
+    resetEditForm(item)
+    editOpen.value = false
+    editRestored.value = false
+  }
+  let edits = null
+  if (status === 'approved' && editing) {
+    if (!validateEditForm()) return
+    edits = buildEditsPayload()
+  }
   if (status === 'approved' || status === 'rejected') {
     const confirmed = await confirmDialog({
       title: status === 'approved' ? '通过并上架' : '拒绝插件',
       message: status === 'approved'
-        ? `确认通过「${item.name}」v${item.version} 并上架？`
+        ? (
+          edits
+            ? `确认通过「${item.name}」v${item.version} 并上架？将同时应用 ${editDirtyLabels.value.length} 处修改：${editDirtyLabels.value.join('、')}。`
+            : `确认通过「${item.name}」v${item.version} 并上架？`
+        )
         : `确认拒绝「${item.name}」v${item.version}？`,
       confirmText: status === 'approved' ? '通过并上架' : '拒绝',
       danger: status === 'rejected',
@@ -582,15 +831,21 @@ async function review(item, status) {
   if (!(await ensureTrust())) return
   acting.value = true
   try {
+    const body = {
+      status,
+      note: note.value.trim(),
+      expected_sha256: detail.value?.state_sha256 || '',
+    }
+    if (edits) body.edits = edits
     const updated = await consoleFetch(`/api/v1/console/plugins/${item.id}/review`, {
       method: 'POST',
-      body: JSON.stringify({
-        status,
-        note: note.value.trim(),
-        expected_sha256: detail.value?.state_sha256 || '',
-      }),
+      body: JSON.stringify(body),
     })
     detail.value = updated
+    await clearDraft()
+    resetEditForm(updated)
+    editOpen.value = false
+    editRestored.value = false
     message.success(
       status === 'approved' ? '已通过并上架' : status === 'rejected' ? '已拒绝' : '已撤回为待审核',
     )
@@ -599,6 +854,12 @@ async function review(item, status) {
     if (leavesFilter && items.value.length <= 1 && page.value > 1) page.value -= 1
     await load({ clear: leavesFilter })
   } catch (error) {
+    if (error?.code === 'submission_changed') {
+      await clearDraft()
+      message.error('提交内容已更新，本地草稿已放弃，请重新审核')
+      await openItem(item)
+      return
+    }
     message.error(error?.message || '审核失败，请稍后重试')
   } finally {
     acting.value = false
@@ -637,6 +898,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   clearTimeout(searchTimer)
+  if (draftTimer) clearTimeout(draftTimer)
   stopAnalysisPoll()
 })
 </script>
@@ -663,24 +925,30 @@ onBeforeUnmount(() => {
           <NInput
             v-model:value="query"
             size="small"
+            round
             clearable
-            placeholder="搜索插件名称、简介或作者"
+            placeholder="搜索"
             aria-label="搜索插件"
             @update:value="onSearchInput"
-          />
+          >
+            <template #prefix>
+              <NIcon :component="Search24Regular" :size="14" />
+            </template>
+          </NInput>
         </div>
         <div class="plugin-filter-control">
           <AppButton
             class="plugin-filter-button"
-            :class="{ 'plugin-filter-button--active': hasActiveFilter }"
+            :class="{ 'tool-btn--on': hasActiveFilter }"
             variant="outline"
             size="sm"
-            icon-only
             :icon="Filter24Regular"
-            label="筛选插件"
             aria-hidden="true"
             tabindex="-1"
-          />
+          >
+            筛选
+            <span v-if="activeFilterCount" class="tool-count">{{ activeFilterCount }}</span>
+          </AppButton>
           <NCascader
             class="plugin-filter-cascader"
             :value="filterValue"
@@ -710,8 +978,7 @@ onBeforeUnmount(() => {
 
     <ConsolePanel
       :icon="PuzzlePiece24Regular"
-      :title="loading && !items.length ? '插件提交' : `插件提交（${total}）`"
-      description="审核通过后才会上架到插件市场的发现页；通过新版本会替代同 id 的旧版本"
+      :title="loading && !items.length ? '插件列表' : `插件列表（${total}）`"
     >
       <div v-if="loading" class="plugin-grid" aria-busy="true" aria-label="正在加载插件">
         <article v-for="n in PAGE_SIZE" :key="n" class="plugin-card plugin-card--skeleton" aria-hidden="true">
@@ -733,15 +1000,16 @@ onBeforeUnmount(() => {
         </article>
       </div>
 
-      <div v-else-if="!items.length && !errorText" class="plugin-empty">
-        <span class="plugin-empty-icon">
-          <NIcon :component="PuzzlePiece24Regular" :size="22" />
-        </span>
-        <p class="plugin-empty-title">{{ emptyTitle }}</p>
-        <p class="plugin-empty-desc">{{ emptyDesc }}</p>
-        <AppButton v-if="filter" variant="outline" size="sm" @click="setFilter('')">
-          查看全部状态
-        </AppButton>
+      <div v-else-if="!items.length && !errorText" class="empty-state">
+        <p>{{ emptyTitle }}</p>
+        <div class="empty-actions">
+          <AppButton v-if="filter" variant="outline" size="sm" @click="setFilter('')">
+            查看全部状态
+          </AppButton>
+          <AppButton variant="outline" size="sm" :disabled="loading" @click="load()">
+            刷新
+          </AppButton>
+        </div>
       </div>
 
       <template v-else>
@@ -1086,6 +1354,140 @@ onBeforeUnmount(() => {
             <p v-else class="detail-text">未配置辅助审查服务。</p>
           </section>
 
+          <section
+            v-if="detail.status === 'pending' && detail.can_review"
+            class="detail-section review-edit-section"
+          >
+            <div class="review-edit-head">
+              <h3 class="detail-section-title">审核修改</h3>
+              <AppButton
+                variant="outline"
+                size="sm"
+                :icon="Edit24Regular"
+                @click="editOpen = !editOpen"
+              >
+                {{ editOpen ? '收起' : '编辑内容' }}
+              </AppButton>
+            </div>
+            <p v-if="editRestored && editOpen" class="inline-hint">
+              已恢复上次未提交的编辑，通过时会一并生效。
+            </p>
+            <NCollapseTransition :show="editOpen">
+              <div class="review-edit-body">
+                <div class="review-edit-grid">
+                  <label class="review-edit-field">
+                    <span class="review-edit-label">名称</span>
+                    <NInput v-model:value="editForm.name" :maxlength="80" />
+                  </label>
+                  <label class="review-edit-field">
+                    <span class="review-edit-label">分类</span>
+                    <NInput v-model:value="editForm.category" :maxlength="40" />
+                  </label>
+                </div>
+                <label class="review-edit-field">
+                  <span class="review-edit-label">简介</span>
+                  <NInput v-model:value="editForm.summary" :maxlength="200" />
+                </label>
+                <label class="review-edit-field">
+                  <span class="review-edit-label">详细说明</span>
+                  <NInput
+                    v-model:value="editForm.description"
+                    type="textarea"
+                    :autosize="{ minRows: 2, maxRows: 5 }"
+                    :maxlength="4000"
+                  />
+                </label>
+                <div class="review-edit-grid">
+                  <div class="review-edit-field">
+                    <span class="review-edit-label">标签</span>
+                    <NDynamicTags v-model:value="editForm.tags" />
+                  </div>
+                  <label class="review-edit-field">
+                    <span class="review-edit-label">开源声明</span>
+                    <NSelect v-model:value="editForm.license" :options="licenseOptions" />
+                  </label>
+                </div>
+                <div class="review-edit-field">
+                  <span class="review-edit-label">图标</span>
+                  <div class="review-edit-icon-row">
+                    <img v-if="editForm.icon" class="review-edit-icon" :src="editForm.icon" alt="" />
+                    <span v-else class="review-edit-icon review-edit-icon--empty">无</span>
+                    <AppButton
+                      variant="outline"
+                      size="sm"
+                      :icon="ArrowUpload24Regular"
+                      :loading="iconBusy"
+                      @click="triggerIconPick"
+                    >
+                      上传图片
+                    </AppButton>
+                    <AppButton
+                      v-if="editForm.icon"
+                      variant="text"
+                      size="sm"
+                      :icon="Delete24Regular"
+                      @click="removeIcon"
+                    >
+                      移除
+                    </AppButton>
+                    <input
+                      ref="iconInputRef"
+                      class="review-edit-file"
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/x-icon"
+                      @change="onIconFileChange"
+                    />
+                  </div>
+                </div>
+                <label class="review-edit-field">
+                  <span class="review-edit-label">更新日志</span>
+                  <NInput
+                    v-model:value="editForm.changelog"
+                    type="textarea"
+                    :autosize="{ minRows: 2, maxRows: 6 }"
+                  />
+                </label>
+                <label class="review-edit-field">
+                  <span class="review-edit-label">清单（JSON）</span>
+                  <NInput
+                    v-model:value="editForm.manifestText"
+                    class="review-edit-code"
+                    type="textarea"
+                    :autosize="{ minRows: 8, maxRows: 18 }"
+                    spellcheck="false"
+                  />
+                </label>
+                <label class="review-edit-field">
+                  <span class="review-edit-label">入口源码</span>
+                  <NInput
+                    v-model:value="editForm.source"
+                    class="review-edit-code"
+                    type="textarea"
+                    :autosize="{ minRows: 10, maxRows: 22 }"
+                    spellcheck="false"
+                  />
+                </label>
+                <div class="review-edit-foot">
+                  <span class="inline-hint">
+                    {{ hasEdits ? `已修改：${editDirtyLabels.join('、')}` : '未修改任何字段' }}
+                  </span>
+                  <AppButton
+                    v-if="hasEdits"
+                    variant="text"
+                    size="sm"
+                    @click="discardEdits"
+                  >
+                    放弃修改
+                  </AppButton>
+                </div>
+              </div>
+            </NCollapseTransition>
+          </section>
+
+          <p v-if="hasEdits && detail.status === 'pending'" class="inline-hint review-edit-hint">
+            通过时会应用 {{ editDirtyLabels.length }} 处修改：{{ editDirtyLabels.join('、') }}。
+          </p>
+
           <section class="detail-section">
             <h3 class="detail-section-title">审核备注</h3>
             <NInput
@@ -1207,12 +1609,16 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   min-width: 0;
 }
 
+.toolbar-actions :deep(.app-btn) {
+  flex: 0 0 auto;
+}
+
 .plugin-search {
-  flex: 1 1 0;
+  flex: 1 1 220px;
   min-width: 0;
   max-width: 320px;
 }
@@ -1221,7 +1627,8 @@ onBeforeUnmount(() => {
 .plugin-search :deep(.n-input__border),
 .plugin-search :deep(.n-input__state-border) {
   width: 100%;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-full);
+  corner-shape: round;
 }
 
 .plugin-filter-control {
@@ -1257,14 +1664,26 @@ onBeforeUnmount(() => {
 
 .plugin-filter-button {
   flex-shrink: 0;
-  border-radius: var(--radius-sm);
   pointer-events: none;
 }
 
-.plugin-filter-button.plugin-filter-button--active {
-  color: var(--foreground);
+.tool-btn--on {
   border-color: var(--border-strong);
   background: var(--accent);
+  color: var(--foreground);
+}
+
+.tool-count {
+  min-width: 18px;
+  margin-left: 2px;
+  padding: 0 5px;
+  border-radius: var(--radius-full);
+  corner-shape: round;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 0.75rem;
+  line-height: 18px;
+  text-align: center;
 }
 
 .tab-group {
@@ -1485,44 +1904,29 @@ onBeforeUnmount(() => {
   margin-top: 14px;
 }
 
-.plugin-empty {
+/* 空态只占一行说明的高度，并把可执行入口放在下面，避免整页只剩一块空白 */
+.empty-state {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
-  padding: 42px 24px;
+  gap: 10px;
+  padding: 14px 12px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-lg);
+  color: var(--subtle-foreground);
+  font-size: 0.8125rem;
   text-align: center;
 }
 
-.plugin-empty-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 44px;
-  height: 44px;
-  margin-bottom: 4px;
-  border-radius: var(--radius-full);
-  corner-shape: round;
-  background: var(--muted);
-  color: var(--muted-foreground);
-  transition: background-color 0.4s ease, color 0.4s ease;
-}
-
-.plugin-empty-title {
+.empty-state p {
   margin: 0;
-  font-size: 0.875rem;
-  font-weight: 600;
-  color: var(--foreground);
-  transition: color 0.4s ease;
 }
 
-.plugin-empty-desc {
-  margin: 0 0 6px;
-  max-width: 320px;
-  font-size: 0.75rem;
-  line-height: 1.6;
-  color: var(--muted-foreground);
-  transition: color 0.4s ease;
+.empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
 }
 
 .status-pill {
@@ -1664,6 +2068,96 @@ onBeforeUnmount(() => {
   font-weight: 600;
   color: var(--foreground);
   transition: color 0.4s ease;
+}
+
+.review-edit-section {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--muted);
+  transition: background-color 0.4s ease, border-color 0.4s ease;
+}
+
+.review-edit-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.review-edit-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.review-edit-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.review-edit-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.review-edit-label {
+  font-size: 0.8rem;
+  color: var(--muted-foreground);
+  transition: color 0.4s ease;
+}
+
+.review-edit-icon-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.review-edit-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  object-fit: cover;
+}
+
+.review-edit-icon--empty {
+  display: grid;
+  place-items: center;
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+  background: var(--background);
+}
+
+.review-edit-file {
+  display: none;
+}
+
+.review-edit-code :deep(textarea) {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+.review-edit-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.review-edit-hint {
+  margin: 0;
+}
+
+@media (max-width: 760px) {
+  .review-edit-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .analysis-head {
@@ -1969,6 +2463,26 @@ onBeforeUnmount(() => {
 }
 
 @media (width <= 640px) {
+  .plugins-toolbar {
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .toolbar-actions {
+    flex: 1 1 100%;
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+
+  .plugin-search {
+    flex: 1 1 auto;
+    max-width: none;
+  }
+
+  .plugin-search :deep(.n-input) {
+    height: 30px;
+  }
+
   .plugin-grid {
     grid-template-columns: minmax(0, 1fr);
   }

@@ -1,6 +1,6 @@
 <script setup>
-import { computed, h, onBeforeUnmount, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { NDropdown, NIcon, NInput, NPagination, NSelect, NTooltip, useMessage } from 'naive-ui'
 import {
   ArrowClockwise24Regular,
@@ -29,6 +29,7 @@ import { accountFetch } from '../accountAuth.js'
 
 const message = useMessage()
 const router = useRouter()
+const route = useRoute()
 
 const STATUS_OPTIONS = [
   { label: '全部', value: '' },
@@ -155,6 +156,11 @@ const footerText = computed(() => {
 })
 
 const updatedText = computed(() => formatUpdated(loadedAt.value))
+
+const detailChanges = computed(() => {
+  const changes = detailItem.value?.review_changes
+  return Array.isArray(changes) ? changes.filter(change => change && change.label) : []
+})
 
 const detailCallout = computed(() => {
   const item = detailItem.value
@@ -348,6 +354,29 @@ function openDetail(item) {
   detailOpen.value = true
 }
 
+/**
+ * 站内信深链：按提交 id 直接打开详情，不依赖列表分页。
+ * 打开后保留 query：页面视图按 fullPath 重建，主动清 query 会把刚打开的抽屉一起重建掉。
+ */
+let focusHandled = ''
+async function openFocusedSubmission() {
+  const rawFocus = Array.isArray(route.query.focus) ? route.query.focus[0] : route.query.focus
+  const focus = Number(rawFocus)
+  if (!focus || focusHandled === String(focus)) return
+  focusHandled = String(focus)
+  try {
+    const item = await accountFetch(`/api/v1/account/plugin-submissions/${focus}`)
+    if (item?.status && status.value !== item.status) {
+      status.value = item.status
+      page.value = 1
+      await load()
+    }
+    openDetail(item)
+  } catch {
+    // 提交已被删除或不属于当前账号时，保持普通列表即可
+  }
+}
+
 function onRowKeydown(event, item) {
   if (event.target !== event.currentTarget) return
   if (event.key === 'Enter' || event.key === ' ') {
@@ -456,7 +485,13 @@ function tagsText(item) {
   return Array.isArray(item.tags) && item.tags.length ? item.tags.join(' · ') : '—'
 }
 
-onMounted(load)
+onMounted(async () => {
+  await load()
+  await openFocusedSubmission()
+})
+watch(() => route.query.focus, () => {
+  openFocusedSubmission()
+})
 onBeforeUnmount(() => clearTimeout(searchTimer))
 </script>
 
@@ -616,6 +651,7 @@ onBeforeUnmount(() => clearTimeout(searchTimer))
                   <span class="plugin-copy">
                     <span class="plugin-title-line">
                       <span class="plugin-name">{{ item.name }}</span>
+                      <span v-if="item.review_changes?.length" class="review-edit-tag">审核修改</span>
                       <span class="status-pill mobile-status" :class="`status-pill--${STATUS_TONE[item.status] || 'neutral'}`">
                         {{ item.status_label }}
                       </span>
@@ -721,6 +757,24 @@ onBeforeUnmount(() => clearTimeout(searchTimer))
             <p>{{ detailCallout.text }}</p>
           </div>
         </div>
+
+        <section v-if="detailChanges.length" class="detail-section detail-review-changes">
+          <h3>审核时调整的内容</h3>
+          <ul class="review-change-list">
+            <li v-for="change in detailChanges" :key="change.key" class="review-change-item">
+              <span class="review-change-label">{{ change.label }}</span>
+              <span v-if="change.before && change.after" class="review-change-values">
+                <span class="review-change-old">{{ change.before }}</span>
+                <span class="review-change-arrow" aria-hidden="true">→</span>
+                <span class="review-change-new">{{ change.after }}</span>
+              </span>
+              <span v-else-if="change.after" class="review-change-values review-change-new">
+                {{ change.after }}
+              </span>
+              <span v-else class="review-change-values">已修改</span>
+            </li>
+          </ul>
+        </section>
 
         <dl class="detail-meta">
           <div><dt>分类</dt><dd>{{ detailItem.category || '—' }}</dd></div>
@@ -1049,6 +1103,19 @@ onBeforeUnmount(() => clearTimeout(searchTimer))
   white-space: nowrap;
 }
 
+.review-edit-tag {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 0.65rem;
+  font-weight: 500;
+  line-height: 1.4;
+  transition: background-color 0.4s ease, border-color 0.4s ease, color 0.4s ease;
+}
+
 .plugin-meta-line {
   display: flex;
   align-items: center;
@@ -1359,6 +1426,48 @@ onBeforeUnmount(() => clearTimeout(searchTimer))
   font-size: 0.8rem;
   line-height: 1.7;
   white-space: pre-wrap;
+}
+
+.review-change-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.review-change-item {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  color: var(--muted-foreground);
+  font-size: 0.8rem;
+  line-height: 1.6;
+}
+
+.review-change-label {
+  flex: none;
+  width: 4.5em;
+  color: var(--subtle-foreground);
+}
+
+.review-change-values {
+  overflow-wrap: anywhere;
+}
+
+.review-change-old {
+  text-decoration: line-through;
+  opacity: 0.75;
+}
+
+.review-change-arrow {
+  margin: 0 4px;
+  color: var(--subtle-foreground);
+}
+
+.review-change-new {
+  color: var(--foreground);
 }
 
 .detail-long { overflow-wrap: anywhere; }
