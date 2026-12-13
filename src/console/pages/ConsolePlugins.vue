@@ -1,10 +1,11 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { NCascader, NCollapseTransition, NCode, NDynamicTags, NDrawer, NDrawerContent, NIcon, NInput, NPagination, NProgress, NSelect, NSkeleton, NTooltip, useMessage } from 'naive-ui'
+import { computed, h, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { NCascader, NCollapseTransition, NCode, NDropdown, NDynamicTags, NDrawer, NDrawerContent, NIcon, NInput, NPagination, NProgress, NSelect, NSkeleton, NTooltip, useMessage } from 'naive-ui'
 import {
-  ArrowClockwise24Regular, ArrowUndo24Regular, ArrowUpload24Regular, CheckmarkCircle24Regular,
-  ChevronDown24Regular, ChevronUp24Regular, Delete24Regular, DismissCircle24Regular,
-  Edit24Regular, Filter24Regular, LockClosed24Regular, PuzzlePiece24Regular, Search24Regular,
+  ArrowClockwise24Regular, ArrowDownload24Regular, ArrowUndo24Regular, ArrowUpload24Regular,
+  CheckmarkCircle24Regular, ChevronDown24Regular, ChevronUp24Regular, Delete24Regular,
+  DismissCircle24Regular, Edit24Regular, Filter24Regular, LockClosed24Regular, PuzzlePiece24Regular,
+  Search24Regular,
 } from '@vicons/fluent'
 import AppButton from '../../components/ui/AppButton.vue'
 import SheetHandle from '../../components/ui/SheetHandle.vue'
@@ -18,6 +19,7 @@ import { consoleFetch } from '../consoleRequest.js'
 import { usePermissions } from '../usePermissions.js'
 import { useSensitiveTrust } from '../useSensitiveTrust.js'
 import { prepareIcon } from '../../utils/iconUpload.js'
+import { buildPluginZip, downloadBlob } from '../../utils/pluginZip.js'
 import { PLUGIN_LICENSES, PLUGIN_LICENSE_MAP } from '../../utils/pluginRuntime.js'
 import { clearReviewDraft, loadReviewDraft, saveReviewDraft } from '../pluginReviewDraft.js'
 
@@ -141,6 +143,78 @@ const banTarget = ref({ uid: 0, label: '' })
 const canBanSubmitter = computed(() => (
   can('members.manage') && Number(detail.value?.owner_uid) > 0 && !detail.value?.is_own
 ))
+
+function menuIcon(component, color) {
+  return () => h(NIcon, { component, size: 16, color })
+}
+
+/** 次要操作收进「更多」：撤回、下载插件包、封禁、删除 */
+const detailMoreOptions = computed(() => {
+  const item = detail.value
+  if (!item) return []
+  const options = []
+  if (item.status !== 'pending') {
+    options.push({ label: '撤回为待审核', key: 'pending', icon: menuIcon(ArrowUndo24Regular) })
+  }
+  options.push({
+    label: '下载插件包',
+    key: 'download',
+    icon: menuIcon(ArrowDownload24Regular),
+    disabled: detailLoading.value || !item.source,
+  })
+  options.push({
+    label: '封禁提交者',
+    key: 'ban',
+    icon: menuIcon(LockClosed24Regular),
+    disabled: !canBanSubmitter.value,
+  })
+  options.push({
+    label: '删除',
+    key: 'delete',
+    icon: menuIcon(Delete24Regular, 'var(--destructive)'),
+    props: { style: 'color: var(--destructive)' },
+  })
+  return options
+})
+
+function downloadSubmission() {
+  const item = detail.value
+  if (!item) return
+  if (!item.manifest || !item.source) {
+    message.warning('详情还在读取，请稍后再试')
+    return
+  }
+  try {
+    const blob = buildPluginZip({
+      manifest: item.manifest,
+      source: item.source,
+      iconUrl: item.icon,
+      changelog: item.changelog,
+    })
+    downloadBlob(blob, `${item.plugin_id}-${item.version}.zip`)
+    message.success('已下载插件包')
+  } catch (error) {
+    message.error(error?.message || '打包插件失败，请稍后重试')
+  }
+}
+
+function onMoreSelect(key) {
+  const item = detail.value
+  if (!item) return
+  if (key === 'download') {
+    downloadSubmission()
+    return
+  }
+  if (key === 'ban') {
+    if (canBanSubmitter.value) openBanModal()
+    return
+  }
+  if (key === 'delete') {
+    removeItem(item)
+    return
+  }
+  review(item, key)
+}
 
 const analysis = ref(null)
 const analysisJob = ref(null)
@@ -1505,75 +1579,64 @@ onBeforeUnmount(() => {
             </p>
             <template v-else>
               <template v-if="detail.status === 'pending'">
-              <AppButton
-                variant="solid"
-                size="sm"
-                :icon="CheckmarkCircle24Regular"
-                :loading="acting"
-                @click="review(detail, 'approved')"
+                <AppButton
+                  variant="solid"
+                  size="sm"
+                  :icon="CheckmarkCircle24Regular"
+                  :loading="acting"
+                  @click="review(detail, 'approved')"
+                >
+                  通过并上架
+                </AppButton>
+                <AppButton
+                  variant="outline"
+                  size="sm"
+                  :icon="DismissCircle24Regular"
+                  :loading="acting"
+                  @click="review(detail, 'rejected')"
+                >
+                  拒绝
+                </AppButton>
+              </template>
+              <template v-else>
+                <AppButton
+                  v-if="detail.status !== 'approved' && detail.status !== 'superseded'"
+                  variant="outline"
+                  size="sm"
+                  :icon="CheckmarkCircle24Regular"
+                  :loading="acting"
+                  @click="review(detail, 'approved')"
+                >
+                  通过并上架
+                </AppButton>
+                <AppButton
+                  v-else
+                  variant="outline"
+                  size="sm"
+                  :icon="DismissCircle24Regular"
+                  :loading="acting"
+                  @click="review(detail, 'rejected')"
+                >
+                  拒绝
+                </AppButton>
+              </template>
+              <NDropdown
+                trigger="click"
+                placement="top-end"
+                :options="detailMoreOptions"
+                @select="onMoreSelect"
               >
-                通过并上架
-              </AppButton>
-              <AppButton
-                variant="outline"
-                size="sm"
-                :icon="DismissCircle24Regular"
-                :loading="acting"
-                @click="review(detail, 'rejected')"
-              >
-                拒绝
-              </AppButton>
+                <AppButton
+                  variant="outline"
+                  size="sm"
+                  :icon="ChevronDown24Regular"
+                  :loading="acting"
+                  class="detail-more"
+                >
+                  更多
+                </AppButton>
+              </NDropdown>
             </template>
-            <template v-else>
-              <AppButton
-                variant="solid"
-                size="sm"
-                :icon="ArrowUndo24Regular"
-                :loading="acting"
-                @click="review(detail, 'pending')"
-              >
-                撤回为待审核
-              </AppButton>
-              <AppButton
-                v-if="detail.status !== 'approved' && detail.status !== 'superseded'"
-                variant="outline"
-                size="sm"
-                :icon="CheckmarkCircle24Regular"
-                :loading="acting"
-                @click="review(detail, 'approved')"
-              >
-                通过并上架
-              </AppButton>
-              <AppButton
-                v-else
-                variant="outline"
-                size="sm"
-                :icon="DismissCircle24Regular"
-                :loading="acting"
-                @click="review(detail, 'rejected')"
-              >
-                拒绝
-              </AppButton>
-            </template>
-            </template>
-            <AppButton
-              v-if="canBanSubmitter"
-              variant="outline"
-              size="sm"
-              :icon="LockClosed24Regular"
-              @click="openBanModal"
-            >
-              封禁提交者
-            </AppButton>
-            <AppButton
-              variant="text"
-              size="sm"
-              class="detail-delete"
-              :loading="acting"
-              @click="removeItem(detail)"
-            >
-              删除
-            </AppButton>
           </div>
         </div>
       </NDrawerContent>
@@ -2436,12 +2499,8 @@ onBeforeUnmount(() => {
   padding-top: 4px;
 }
 
-.detail-delete {
+.detail-more {
   margin-left: auto;
-}
-
-.detail-delete:hover {
-  color: var(--destructive);
 }
 
 @media (width <= 720px) {
