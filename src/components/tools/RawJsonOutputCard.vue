@@ -98,6 +98,12 @@ onMounted(async () => {
   scrollbar-width: none;
   transition: border-color 0.4s ease, background-color 0.4s ease, color 0.4s ease;
 }
+/* 浏览器给 code 的 UA 字体是通用 monospace，不继承 pre 的字体栈；显式继承才能和文档代码块一致 */
+.json-code code {
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
 .json-code::-webkit-scrollbar {
   display: none;
 }
