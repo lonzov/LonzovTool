@@ -2,7 +2,7 @@
 import { ref, watch } from 'vue'
 import AppModal from '../ui/AppModal.vue'
 import MarkdownRenderer from '../MarkdownRenderer.vue'
-import { consoleFetch } from '../../console/consoleRequest.js'
+import { accountFetch } from '../../account/accountRequest.js'
 
 const props = defineProps({
   show: { type: Boolean, default: false },
@@ -13,10 +13,28 @@ const props = defineProps({
 
 const emit = defineEmits(['update:show'])
 
+/** 与插件包一致：更新日志正文上限 5 KB（按 UTF-8 字节截断，中文 3 字节/字） */
+const CHANGELOG_MAX_BYTES = 5 * 1024
+const encoder = new TextEncoder()
+
 const loading = ref(false)
 const errorText = ref('')
 const changelog = ref('')
 const cache = new Map()
+
+function clampChangelog(value) {
+  const text = String(value ?? '')
+  if (!text || encoder.encode(text).length <= CHANGELOG_MAX_BYTES) return text
+  let bytes = 0
+  let output = ''
+  for (const char of text) {
+    const size = encoder.encode(char).length
+    if (bytes + size > CHANGELOG_MAX_BYTES) break
+    bytes += size
+    output += char
+  }
+  return output
+}
 
 function changelogPath() {
   const key = String(props.pluginKey || '')
@@ -41,8 +59,9 @@ watch(
     errorText.value = ''
     changelog.value = ''
     try {
-      const payload = await consoleFetch(changelogPath())
-      changelog.value = String(payload?.changelog || '')
+      // 公开只读接口，走账号请求层即可（匿名可用，不需要控制台会话）
+      const payload = await accountFetch(changelogPath(), { timeoutMs: 10_000 })
+      changelog.value = clampChangelog(payload?.changelog)
       cache.set(cacheKey, changelog.value)
     } catch (error) {
       errorText.value = error?.message || '读取更新日志失败'

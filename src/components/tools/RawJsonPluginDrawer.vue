@@ -15,16 +15,17 @@ import { buildPluginZip, downloadBlob } from '../../utils/pluginZip.js'
 import {
   pluginList, pluginTab, pluginDraft, pluginImportError, pluginInstalling, showPluginDrawer,
   pluginStorageFallback, clearPluginDraft, closePluginDrawer, findInstalledPlugin, getPluginSource,
-  installPlugin, installSamplePlugin, isMarketInstalledPlugin, openPluginRun, pluginIdentity,
-  setPluginDraftFromFile, setPluginEnabled, uninstallPlugin,
+  initPluginStore, installPlugin, installSamplePlugin, isMarketInstalledPlugin, openPluginRun,
+  pluginIdentity, setPluginDraftFromFile, setPluginEnabled, uninstallPlugin,
 } from '../../composables/useRawJsonPlugins.js'
 import {
-  checkMarketUpdates, fetchMarket, installMarketPlugin, loadMarketPage, MARKET_PAGE_SIZE, marketActionFor,
+  checkMarketUpdates, clampPluginChangelog, fetchMarket, installMarketPlugin, loadMarketPage,
+  MARKET_PAGE_SIZE, marketActionFor,
   marketCategories, marketCategory, marketEntryForInstalled, marketError, marketItems, marketLoaded,
   marketLoading, marketPage, marketQuery, marketTag, marketTags, marketTotal,
   marketUpdates, openPluginSubmit, refreshMarket as refreshMarketVersion,
 } from '../../composables/useRawJsonPluginMarket.js'
-import { consoleFetch } from '../../console/consoleRequest.js'
+import { accountFetch } from '../../account/accountRequest.js'
 
 const props = defineProps({
   /** 编辑器切成紧凑布局时，抽屉改为底部面板 */
@@ -256,7 +257,13 @@ async function doRemove(plugin) {
     danger: true,
   })
   if (!confirmed) return
-  await uninstallPlugin(marketKeyOf(plugin))
+  const persisted = await uninstallPlugin(marketKeyOf(plugin))
+  // 落盘失败时调用方已先改了内存列表，用存储重载把界面拉回真实状态
+  if (persisted === false) {
+    await initPluginStore().catch(() => {})
+    message.error('卸载未写入本地存储，请稍后重试')
+    return
+  }
   message.success(`已卸载「${plugin.name}」`)
 }
 
@@ -267,7 +274,12 @@ function runPlugin(plugin) {
 }
 
 async function togglePlugin(plugin, enabled) {
-  await setPluginEnabled(marketKeyOf(plugin), enabled)
+  const persisted = await setPluginEnabled(marketKeyOf(plugin), enabled)
+  if (persisted === false) {
+    // 内存已先切到新状态，重载存储让开关回到真实值
+    await initPluginStore().catch(() => {})
+    message.error('启用状态保存失败，请稍后重试')
+  }
 }
 
 async function installFromMarket(item) {
@@ -335,10 +347,12 @@ async function downloadPlugin(plugin) {
       const [ownerUid, ...rest] = String(plugin.marketKey).split('/')
       const localId = rest.join('/')
       try {
-        const payload = await consoleFetch(
+        // 公开只读接口，匿名可用；下载包里的日志同样受 5 KB 上限约束
+        const payload = await accountFetch(
           `/api/v1/plugins/${encodeURIComponent(ownerUid)}/${encodeURIComponent(localId)}/changelog`,
+          { timeoutMs: 10_000 },
         )
-        changelog = String(payload?.changelog || '')
+        changelog = clampPluginChangelog(payload?.changelog)
       } catch {
         // 远端没有更新日志时下载包不包含它
       }

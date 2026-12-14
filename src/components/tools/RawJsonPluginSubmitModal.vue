@@ -107,6 +107,17 @@ function readAsDataUrl(file) {
   })
 }
 
+/** 后端图标上限是「解码后 64 KB」；base64 字符数会膨胀 4/3，必须按真实字节判断 */
+function dataUrlByteLength(dataUrl) {
+  const match = /^data:[^;,]+;base64,(.*)$/.exec(String(dataUrl || ''))
+  if (!match) return Infinity
+  try {
+    return atob(match[1]).length
+  } catch {
+    return Infinity
+  }
+}
+
 async function onIconChange(event) {
   const file = event.target.files?.[0]
   if (!file) return
@@ -122,8 +133,7 @@ async function onIconChange(event) {
   }
   try {
     const dataUrl = await readAsDataUrl(prepared.file)
-    // 后端图标上限 64 KB（解码后），base64 约 1.37 倍
-    if (dataUrl.length > 88_000) {
+    if (dataUrlByteLength(dataUrl) > 64 * 1024) {
       iconError.value = '图标过大，请换一张更简单的图片'
       return
     }

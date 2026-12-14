@@ -10,7 +10,7 @@
 
 - **单文件 `.js`**：文件开头一个 `/* @plugin {JSON} */` 块（块内必须是严格JSON，必须在代码之前），后面接ES module。
 - **`.zip` 包**：`manifest.json`、入口脚本（`entry`，默认 `index.js`）、可选图标、可选更新日志；压缩包内可以套一层目录。
-- 源码中不能出现 `import`、动态 `import()` 或 `export … from`，所有代码必须打进入口文件。
+- 沙箱不加载外部模块：静态 `import`、动态 `import()` 与 `export … from` 都不可用；`eval` / `new Function` 被 CSP 禁用。所有代码必须打进入口文件。
 - 单文件与入口脚本都不超过2 MB。
 
 | 文件                                       | 限制                         |
@@ -168,7 +168,7 @@ return { text: `§${green.code}一段绿色文字` }
 - `key` 规则与参数 `key` 相同，最长32位，不能使用 `__proto__`、`prototype`、`constructor`。
 - 单个值序列化后 ≤32 KB；一次运行最多写100次。
 - 写入在本次生成成功后生效；预览阶段不会落盘。
-- 命名空间为 `plugins-<插件身份>-<key>`：本地导入用插件id，市场安装用 `作者uid/插件id`；与 `persist` 字段共用，不要和字段 `key` 同名。
+- 每个插件有独立的存储命名空间（按插件身份区分：本地导入用插件id，市场安装用 `作者uid/插件id`）；不同插件互不可见，具体键格式由宿主维护。
 - 存储不可用时写入被静默忽略；卸载插件不会清除数据。
 - 输入文本不是插件状态：每次运行都由编辑器带入，`storage` 和字段 `persist` 都不会保存它。
 
@@ -176,11 +176,11 @@ return { text: `§${green.code}一段绿色文字` }
 
 ## 运行限制
 
-- 每次运行新建一个独立Worker，运行环境没有DOM、`localStorage`、Cookie，也拿不到编辑器里的其它数据。
+- 每次运行新建一个与主站不同源的 sandbox iframe，插件代码在其中新建的 Worker 里执行；没有 DOM、Cookie、`localStorage`、`IndexedDB`、`CacheStorage` 或 Service Worker，也拿不到编辑器里的其它数据；CSP 禁止网络请求（`fetch`、XHR、`WebSocket`、动态 `import` 均不可用）。
 - 单次运行5秒（含模块加载），超时终止。
-- 宿主会遮蔽 `fetch`、`XMLHttpRequest`、`WebSocket`、`EventSource`、`importScripts`、`Worker`、`SharedWorker`、`RTCPeerConnection`、`WebTransport`、`Notification`；这不是安全沙箱边界。
+- 输出上限：单个文本元素20000字；一次运行 text / elements / display 合计100000字；`elements` 最多100个；`translate` 的 `with` 参数最多100个、`with.rawtext` 递归展开最多1000个元素；返回值序列化后不超过1 MB。
 - 可以用 `console.log` 调试，输出在浏览器控制台；每次运行都是新的Worker，不要依赖跨次运行的全局变量。
-- 参数改动后约350ms自动重跑预览，上一轮未完成会被取消。
+- 参数改动后约350ms自动重跑预览，上一轮未完成会被取消；预览最多渲染20000字，超出会省略预览（不影响生成）。
 
 ---
 

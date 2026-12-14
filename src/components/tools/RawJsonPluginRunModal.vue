@@ -28,8 +28,13 @@ const previewError = ref('')
 const previewBusy = ref(false)
 const generating = ref(false)
 
+/** 预览只渲染这么多字符：mcfc 每个字符生成节点，超过阈值会拖垮主线程 */
+const PREVIEW_MAX_CHARS = 20000
+const ERROR_MAX_CHARS = 300
+
 let previewController = null
 let previewTimer = null
+let generateController = null
 
 const currentPlugin = computed(() => (
   enabledPlugins.value.find(plugin => pluginIdentity(plugin) === pluginRunId.value) || null
@@ -37,6 +42,30 @@ const currentPlugin = computed(() => (
 
 /** 插件声明 textInput:false 时不显示输入文本框；input.text 依然从目标元素带入，插件可按需读取 */
 const showTextInput = computed(() => currentPlugin.value?.textInput !== false)
+
+function formatPluginError(error) {
+  const text = String(error?.message || error || '插件运行失败')
+  return text.length > ERROR_MAX_CHARS ? `${text.slice(0, ERROR_MAX_CHARS)}…` : text
+}
+
+/** 估算结果渲染后的字符数，只用于决定预览是否省略 */
+function countResultChars(result) {
+  if (result?.kind === 'text') return result.text.length
+  if (result?.kind !== 'elements') return 0
+  let total = 0
+  const visit = (element) => {
+    if (!element || typeof element !== 'object') return
+    if (typeof element.text === 'string') total += element.text.length
+    if (typeof element.translate === 'string') total += element.translate.length
+    if (Array.isArray(element.with)) {
+      for (const value of element.with) total += String(value ?? '').length
+    } else if (element.with?.rawtext) {
+      element.with.rawtext.forEach(visit)
+    }
+  }
+  result.elements.forEach(visit)
+  return total
+}
 
 const pluginOptions = computed(() => enabledPlugins.value.map(plugin => ({
   label: plugin.name,
@@ -66,6 +95,17 @@ function cancelPreview() {
   previewBusy.value = false
 }
 
+function cancelGenerate() {
+  generateController?.abort()
+  generateController = null
+}
+
+/** 关闭弹窗时两个运行都要中止：生成结果不能在用户取消后继续写回编辑器 */
+function closeRun() {
+  cancelGenerate()
+  closePluginRun()
+}
+
 async function refreshPreview({ immediate = false } = {}) {
   const plugin = currentPlugin.value
   if (!plugin) return
@@ -78,7 +118,7 @@ async function refreshPreview({ immediate = false } = {}) {
     previewError.value = ''
     try {
       const result = await runInstalledPlugin(
-        plugin.id,
+        pluginIdentity(plugin),
         buildPluginInput(plugin, formText.value, formOptions.value),
         { signal: controller.signal, commitStorage: false },
       )
@@ -86,6 +126,12 @@ async function refreshPreview({ immediate = false } = {}) {
       previewKind.value = result.kind
       previewMarkdown.value = result.kind === 'display' ? result.markdown : ''
       previewCount.value = result.kind === 'elements' ? result.elements.length : 1
+      if (countResultChars(result) > PREVIEW_MAX_CHARS) {
+        previewHtml.value = ''
+        previewMarkdown.value = ''
+        previewError.value = '结果较长，已省略预览（不影响生成）'
+        return
+      }
       previewHtml.value = result.kind === 'text'
         ? renderMcText(result.text)
         : result.kind === 'elements'
@@ -96,7 +142,7 @@ async function refreshPreview({ immediate = false } = {}) {
       previewHtml.value = ''
       previewMarkdown.value = ''
       previewKind.value = ''
-      previewError.value = error?.message || '预览失败'
+      previewError.value = formatPluginError(error)
     } finally {
       if (previewController === controller) previewBusy.value = false
     }
@@ -127,11 +173,16 @@ function resetForm() {
 }
 
 watch(showPluginRun, (visible) => {
-  if (visible) resetForm()
-  else cancelPreview()
+  if (visible) {
+    resetForm()
+  } else {
+    cancelGenerate()
+    cancelPreview()
+  }
 })
 
 watch(pluginRunId, () => {
+  cancelGenerate()
   if (!showPluginRun.value) return
   initOptions()
   refreshPreview({ immediate: true })
@@ -146,20 +197,26 @@ watch(enabledPlugins, () => {
 })
 
 function onShowChange(visible) {
-  if (!visible) closePluginRun()
+  if (!visible) closeRun()
   else showPluginRun.value = true
 }
 
 async function doGenerate() {
   const plugin = currentPlugin.value
-  if (!plugin) return
+  if (!plugin || generating.value) return
+  const controller = new AbortController()
+  generateController?.abort()
+  generateController = controller
   generating.value = true
   previewError.value = ''
   try {
     const result = await runInstalledPlugin(
-      plugin.id,
+      pluginIdentity(plugin),
       buildPluginInput(plugin, formText.value, formOptions.value),
+      { signal: controller.signal },
     )
+    // 用户在等待期间关闭弹窗/切换插件：结果作废，不能偷偷写回编辑器
+    if (generateController !== controller || !showPluginRun.value || pluginRunId.value !== pluginIdentity(plugin)) return
     if (result.kind === 'display') {
       previewKind.value = 'display'
       previewMarkdown.value = result.markdown
@@ -171,31 +228,38 @@ async function doGenerate() {
     if (pluginRunDraft.value && result.kind === 'text') {
       editorFormText.value = encodeEscapes(result.text)
       message.success('已填入文本')
-      closePluginRun()
+      closeRun()
       return
     }
     // 多元素结果放不进单个文本草稿：先收起编辑弹窗，再按元素条落点写入
     if (pluginRunDraft.value) closeEditModal()
     const count = applyGeneration(result)
     message.success(count > 1 ? `已生成 ${count} 个元素` : '已生成文本')
-    closePluginRun()
+    closeRun()
   } catch (error) {
+    if (generateController !== controller || error?.message === '已取消') return
     previewHtml.value = ''
     previewMarkdown.value = ''
     previewKind.value = ''
-    previewError.value = error?.message || '生成失败'
+    previewError.value = formatPluginError(error)
   } finally {
-    generating.value = false
+    if (generateController === controller) {
+      generateController = null
+      generating.value = false
+    }
   }
 }
 
 function goInstall() {
-  closePluginRun()
+  closeRun()
   // 装过但全停用的情况，直接落到已安装列表去开开关
   openPluginDrawer(pluginList.value.length ? 'installed' : 'import')
 }
 
-onBeforeUnmount(cancelPreview)
+onBeforeUnmount(() => {
+  cancelGenerate()
+  cancelPreview()
+})
 </script>
 
 <template>
@@ -326,7 +390,7 @@ onBeforeUnmount(cancelPreview)
 
     <template #footer>
       <div class="app-modal-actions">
-        <AppButton variant="outline" size="sm" @click="closePluginRun">
+        <AppButton variant="outline" size="sm" @click="closeRun">
           {{ previewKind === 'display' ? '关闭' : '取消' }}
         </AppButton>
         <AppButton

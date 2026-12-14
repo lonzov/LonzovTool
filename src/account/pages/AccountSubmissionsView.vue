@@ -162,6 +162,21 @@ const detailChanges = computed(() => {
   return Array.isArray(changes) ? changes.filter(change => change && change.label) : []
 })
 
+/** 单条接口按约定可能返回清单；兼容对象与 JSON 字符串两种形态 */
+const detailManifest = computed(() => {
+  const manifest = detailItem.value?.manifest
+  if (!manifest) return null
+  if (typeof manifest === 'string') {
+    try {
+      const parsed = JSON.parse(manifest)
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null
+    } catch {
+      return null
+    }
+  }
+  return typeof manifest === 'object' ? manifest : null
+})
+
 const detailCallout = computed(() => {
   const item = detailItem.value
   if (!item) return null
@@ -349,9 +364,31 @@ const resubmitGuideActions = [
   },
 ]
 
-function openDetail(item) {
+/**
+ * 列表接口不带清单与内容哈希，单条接口才可能返回；详情先用列表数据打开，
+ * 后台补一次单条数据，补齐源码哈希与安装包清单（缺失时保持列表数据不变）。
+ */
+async function enrichDetail(item) {
+  if (!item?.id) return
+  try {
+    const full = await accountFetch(`/api/v1/account/plugin-submissions/${item.id}`)
+    if (!full || typeof full !== 'object') return
+    if (detailItem.value?.id !== item.id) return
+    detailItem.value = { ...item, ...full }
+  } catch {
+    // 单条接口失败不影响列表数据的展示
+  }
+}
+
+function openDetail(item, { enrich = true } = {}) {
   detailItem.value = item
   detailOpen.value = true
+  if (enrich) enrichDetail(item)
+}
+
+function shortSha(value) {
+  const text = typeof value === 'string' ? value.trim() : ''
+  return text ? text.slice(0, 12) : ''
 }
 
 /**
@@ -371,7 +408,7 @@ async function openFocusedSubmission() {
       page.value = 1
       await load()
     }
-    openDetail(item)
+    openDetail(item, { enrich: false })
   } catch {
     // 提交已被删除或不属于当前账号时，保持普通列表即可
   }
@@ -760,6 +797,9 @@ onBeforeUnmount(() => clearTimeout(searchTimer))
 
         <section v-if="detailChanges.length" class="detail-section detail-review-changes">
           <h3>审核时调整的内容</h3>
+          <p v-if="detailItem.status === 'approved'" class="detail-review-note">
+            市场版本以审核后内容为准，与你提交时的内容可能存在差异。
+          </p>
           <ul class="review-change-list">
             <li v-for="change in detailChanges" :key="change.key" class="review-change-item">
               <span class="review-change-label">{{ change.label }}</span>
@@ -783,6 +823,16 @@ onBeforeUnmount(() => clearTimeout(searchTimer))
           <div><dt>文件大小</dt><dd>{{ formatBytes(detailItem.source_bytes) }}</dd></div>
           <div><dt>提交时间</dt><dd>{{ formatFullTime(detailItem.created_at) }}</dd></div>
           <div><dt>审核时间</dt><dd>{{ formatFullTime(detailItem.reviewed_at) }}</dd></div>
+          <div v-if="shortSha(detailItem.source_sha256)">
+            <dt>源码哈希</dt>
+            <dd class="detail-hash" :title="detailItem.source_sha256">{{ shortSha(detailItem.source_sha256) }}</dd>
+          </div>
+          <div v-if="detailManifest?.name">
+            <dt>清单名称</dt><dd>{{ detailManifest.name }}</dd>
+          </div>
+          <div v-if="detailManifest?.version">
+            <dt>清单版本</dt><dd>v{{ detailManifest.version }}</dd>
+          </div>
         </dl>
 
         <section v-if="detailItem.summary" class="detail-section">
@@ -1412,6 +1462,11 @@ onBeforeUnmount(() => clearTimeout(searchTimer))
   overflow-wrap: anywhere;
 }
 
+.detail-hash {
+  font-family: 'SF Mono', 'Cascadia Code', 'Consolas', monospace;
+  font-size: 0.74rem;
+}
+
 .detail-section h3 {
   margin: 0 0 7px;
   color: var(--subtle-foreground);
@@ -1435,6 +1490,13 @@ onBeforeUnmount(() => clearTimeout(searchTimer))
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.detail-section .detail-review-note {
+  margin: 0 0 8px;
+  color: var(--muted-foreground);
+  font-size: 0.78rem;
+  line-height: 1.6;
 }
 
 .review-change-item {

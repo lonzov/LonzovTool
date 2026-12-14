@@ -11,8 +11,11 @@ import { normalizeManifest, PLUGIN_CHANGELOG_MAX_BYTES } from './pluginRuntime.j
 
 const MANIFEST_BLOCK = /\/\*\s*@plugin\s*([\s\S]*?)\*\//i
 const ICON_SIZE = 64
-const MAX_ENTRY_BYTES = 2 * 1024 * 1024
-const MAX_MANIFEST_BYTES = 64 * 1024
+/** 入口源码上限：本地包与市场安装共用（市场接口异常返回时也要拦） */
+export const PLUGIN_MAX_ENTRY_BYTES = 2 * 1024 * 1024
+export const PLUGIN_MAX_MANIFEST_BYTES = 64 * 1024
+const MAX_ENTRY_BYTES = PLUGIN_MAX_ENTRY_BYTES
+const MAX_MANIFEST_BYTES = PLUGIN_MAX_MANIFEST_BYTES
 const MAX_PACKAGE_BYTES = 8 * 1024 * 1024
 const MAX_ZIP_ENTRIES = 200
 const decoder = new TextDecoder('utf-8')
@@ -59,6 +62,11 @@ function parseSingleFile(text, fileName) {
   const match = text.match(MANIFEST_BLOCK)
   if (!match) {
     throw new Error('单文件插件需要在开头写清单块：/* @plugin { "id": "…" } */')
+  }
+  // 单文件插件没有独立的 manifest 文件，清单块同样受 64 KB 限制；
+  // 否则 2 MB 文件可以塞进近 2 MB 的 name/description 直接落库
+  if (byteLength(match[1]) > MAX_MANIFEST_BYTES) {
+    throw new Error('插件清单过大（上限 64 KB）')
   }
   let raw
   try {

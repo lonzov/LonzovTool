@@ -1,5 +1,5 @@
 <script setup>
-import { computed, h, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { NCascader, NCollapseTransition, NCode, NDropdown, NDynamicTags, NDrawer, NDrawerContent, NIcon, NInput, NPagination, NProgress, NSelect, NSkeleton, NTooltip, useMessage } from 'naive-ui'
 import {
   ArrowClockwise24Regular, ArrowDownload24Regular, ArrowUndo24Regular, ArrowUpload24Regular,
@@ -24,9 +24,9 @@ import { PLUGIN_LICENSES, PLUGIN_LICENSE_MAP } from '../../utils/pluginRuntime.j
 import { clearReviewDraft, loadReviewDraft, saveReviewDraft } from '../pluginReviewDraft.js'
 
 const message = useMessage()
-const { ensureTrust } = useSensitiveTrust()
+const { ensureTrust, ensureReceipt } = useSensitiveTrust()
 const { isMobile } = useIsMobile()
-const { can } = usePermissions()
+const { can, account: consoleAccount } = usePermissions()
 const { mobile, sheetPlacement, sheetWidth, sheetHeight, sheetHeaderStyle, sheetStyle } =
   useMobileSheet(isMobile, {
     width: 680,
@@ -41,6 +41,7 @@ const FILTERS = [
   { label: '待审核', value: 'pending' },
   { label: '已上架', value: 'approved' },
   { label: '已拒绝', value: 'rejected' },
+  { label: '已撤回', value: 'withdrawn' },
   { label: '已替代', value: 'superseded' },
   { label: '全部', value: '' },
 ]
@@ -49,10 +50,13 @@ const STATUS_LABEL = {
   pending: { text: '待审核', tone: 'warning' },
   approved: { text: '已上架', tone: 'success' },
   rejected: { text: '已拒绝', tone: 'destructive' },
+  withdrawn: { text: '已撤回', tone: 'muted' },
   superseded: { text: '已替代', tone: 'muted' },
 }
 
 const PAGE_SIZE = 12
+/** 审核草稿按控制台账号隔离；取不到 uid 时插件审核草稿不落盘（见 pluginReviewDraft.js） */
+const draftUid = computed(() => Number(consoleAccount.value?.uid) || 0)
 
 const filter = ref('pending')
 const items = ref([])
@@ -130,6 +134,7 @@ const editForm = ref(createEditForm(null))
 const editRestored = ref(false)
 const iconBusy = ref(false)
 const iconInputRef = ref(null)
+const reviewEditSectionRef = ref(null)
 let draftTimer = null
 // 打开详情时先重置表单再异步读草稿，期间不能让 watch 把草稿当成「已还原为原始值」清掉
 let draftWatchPaused = false
@@ -148,12 +153,12 @@ function menuIcon(component, color) {
   return () => h(NIcon, { component, size: 16, color })
 }
 
-/** 次要操作收进「更多」：撤回、下载插件包、封禁、删除 */
+/** 次要操作收进「更多」：撤回为待审核（仅已上架）、下载插件包、封禁、删除 */
 const detailMoreOptions = computed(() => {
   const item = detail.value
   if (!item) return []
   const options = []
-  if (item.status !== 'pending') {
+  if (item.status === 'approved') {
     options.push({ label: '撤回为待审核', key: 'pending', icon: menuIcon(ArrowUndo24Regular) })
   }
   options.push({
@@ -693,7 +698,7 @@ async function flushDraftSave() {
   }
   const item = detail.value
   if (!item || !hasEdits.value) return
-  await saveReviewDraft(item.id, {
+  await saveReviewDraft(draftUid.value, item.id, {
     sha: item.state_sha256,
     savedAt: Date.now(),
     form: { ...editForm.value, tags: [...editForm.value.tags] },
@@ -701,9 +706,11 @@ async function flushDraftSave() {
 }
 
 async function restoreReviewDraft(item) {
-  const draft = await loadReviewDraft(item.id)
+  // 审核编辑只在待审核状态生效；其它状态不恢复（草稿留到条目回到待审核时再用）
+  if (item.status !== 'pending') return
+  const draft = await loadReviewDraft(draftUid.value, item.id)
   if (!draft || draft.sha !== item.state_sha256 || !draft.form) {
-    if (draft) await clearReviewDraft(item.id)
+    if (draft) await clearReviewDraft(draftUid.value, item.id)
     return
   }
   editForm.value = { ...createEditForm(item), ...draft.form }
@@ -716,7 +723,7 @@ async function clearDraft() {
     clearTimeout(draftTimer)
     draftTimer = null
   }
-  if (detail.value) await clearReviewDraft(detail.value.id)
+  if (detail.value) await clearReviewDraft(draftUid.value, detail.value.id)
 }
 
 function discardEdits() {
@@ -864,12 +871,15 @@ async function runAnalysis() {
 }
 
 async function review(item, status) {
+  const fromStatus = item?.status || ''
+  const unpublishing = status === 'rejected' && fromStatus === 'approved'
   if (status === 'rejected' && !note.value.trim()) {
-    message.warning('拒绝时请填写原因，提交者会看到这段说明')
+    message.warning(unpublishing ? '下架时请填写原因，提交者会看到这段说明' : '拒绝时请填写原因，提交者会看到这段说明')
     return
   }
   const editing = hasEdits.value
-  if (status === 'rejected' && editing) {
+  // 只有待审核条目能编辑内容并会把修改随通过提交；其它状态即使有残留草稿也不涉及编辑生效
+  if (status === 'rejected' && fromStatus === 'pending' && editing) {
     const discard = await confirmDialog({
       title: '拒绝后修改不会生效',
       message: '拒绝会以作者原始提交为准，当前审核修改不会保存，草稿也会被清除且无法恢复。',
@@ -887,17 +897,30 @@ async function review(item, status) {
     if (!validateEditForm()) return
     edits = buildEditsPayload()
   }
-  if (status === 'approved' || status === 'rejected') {
+  if (status === 'pending') {
     const confirmed = await confirmDialog({
-      title: status === 'approved' ? '通过并上架' : '拒绝插件',
+      title: fromStatus === 'approved' ? '撤回为待审核' : '重新打开待审核',
+      message: fromStatus === 'approved'
+        ? `将「${item.name}」v${item.version} 撤回为待审核？撤回后市场立即不可见，需要重新审核通过才能再次上架。`
+        : `将「${item.name}」v${item.version} 重新标记为待审核？它需要再次通过审核才会被市场收录。`,
+      confirmText: fromStatus === 'approved' ? '撤回' : '重新打开',
+    })
+    if (!confirmed) return
+  } else if (status === 'approved' || status === 'rejected') {
+    const confirmed = await confirmDialog({
+      title: status === 'approved' ? '通过并上架' : (unpublishing ? '下架插件' : '拒绝插件'),
       message: status === 'approved'
         ? (
           edits
             ? `确认通过「${item.name}」v${item.version} 并上架？将同时应用 ${editDirtyLabels.value.length} 处修改：${editDirtyLabels.value.join('、')}。`
             : `确认通过「${item.name}」v${item.version} 并上架？`
         )
-        : `确认拒绝「${item.name}」v${item.version}？`,
-      confirmText: status === 'approved' ? '通过并上架' : '拒绝',
+        : (
+          unpublishing
+            ? `确认将「${item.name}」v${item.version} 从市场下架？下架后市场立即不可见；下架必须填写原因，提交者会看到这段说明。`
+            : `确认拒绝「${item.name}」v${item.version}？`
+        ),
+      confirmText: status === 'approved' ? '通过并上架' : (unpublishing ? '下架' : '拒绝'),
       danger: status === 'rejected',
     })
     if (!confirmed) return
@@ -921,7 +944,11 @@ async function review(item, status) {
     editOpen.value = false
     editRestored.value = false
     message.success(
-      status === 'approved' ? '已通过并上架' : status === 'rejected' ? '已拒绝' : '已撤回为待审核',
+      status === 'approved'
+        ? '已通过并上架'
+        : status === 'rejected'
+          ? (unpublishing ? '已下架' : '已拒绝')
+          : (fromStatus === 'approved' ? '已撤回为待审核' : '已重新打开待审核'),
     )
     // 审核后条目可能不再属于当前状态页签，本页因此变空时回退一页
     const leavesFilter = Boolean(filter.value) && filter.value !== updated?.status
@@ -932,6 +959,19 @@ async function review(item, status) {
       await clearDraft()
       message.error('提交内容已更新，本地草稿已放弃，请重新审核')
       await openItem(item)
+      return
+    }
+    if (error?.code === 'source_edit_requires_version_bump') {
+      // 后端要求改源码时必须升版本号；直接展开并滚到「审核修改」，审核员就地改清单里的 version
+      editOpen.value = true
+      message.warning(error?.message || '修改源码时必须同步提高版本号，请在清单里修改 version 后重新提交')
+      await nextTick()
+      reviewEditSectionRef.value?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      return
+    }
+    if (error?.code === 'invalid_transition') {
+      const base = String(error?.message || '当前状态不允许该操作').replace(/[。.!！]+$/, '')
+      message.error(`${base}，请刷新后重试`)
       return
     }
     message.error(error?.message || '审核失败，请稍后重试')
@@ -948,10 +988,15 @@ async function removeItem(item) {
     danger: true,
   })
   if (!confirmed) return
-  if (!(await ensureTrust())) return
+  // 物理删除不可回滚：不复用 3 小时信任窗口，每次都要一次性身份凭证
+  const token = await ensureReceipt('删除插件提交前需要确认是你本人')
+  if (!token) return
   acting.value = true
   try {
-    await consoleFetch(`/api/v1/console/plugins/${item.id}`, { method: 'DELETE' })
+    await consoleFetch(`/api/v1/console/plugins/${item.id}`, {
+      method: 'DELETE',
+      headers: { 'X-Verify-Token': token },
+    })
     drawerOpen.value = false
     detail.value = null
     message.success('已删除')
@@ -1430,6 +1475,7 @@ onBeforeUnmount(() => {
 
           <section
             v-if="detail.status === 'pending' && detail.can_review"
+            ref="reviewEditSectionRef"
             class="detail-section review-edit-section"
           >
             <div class="review-edit-head">
@@ -1569,7 +1615,7 @@ onBeforeUnmount(() => {
               type="textarea"
               :autosize="{ minRows: 2, maxRows: 4 }"
               :maxlength="300"
-              placeholder="拒绝时必填，会展示给提交者；通过时可留空"
+              placeholder="拒绝或下架时必填，会展示给提交者；通过时可留空"
             />
           </section>
 
@@ -1598,28 +1644,27 @@ onBeforeUnmount(() => {
                   拒绝
                 </AppButton>
               </template>
-              <template v-else>
-                <AppButton
-                  v-if="detail.status !== 'approved' && detail.status !== 'superseded'"
-                  variant="outline"
-                  size="sm"
-                  :icon="CheckmarkCircle24Regular"
-                  :loading="acting"
-                  @click="review(detail, 'approved')"
-                >
-                  通过并上架
-                </AppButton>
-                <AppButton
-                  v-else
-                  variant="outline"
-                  size="sm"
-                  :icon="DismissCircle24Regular"
-                  :loading="acting"
-                  @click="review(detail, 'rejected')"
-                >
-                  拒绝
-                </AppButton>
-              </template>
+              <AppButton
+                v-else-if="detail.status === 'approved'"
+                variant="outline"
+                size="sm"
+                :icon="DismissCircle24Regular"
+                :loading="acting"
+                @click="review(detail, 'rejected')"
+              >
+                下架
+              </AppButton>
+              <AppButton
+                v-else-if="detail.status === 'rejected'"
+                variant="outline"
+                size="sm"
+                :icon="ArrowUndo24Regular"
+                :loading="acting"
+                @click="review(detail, 'pending')"
+              >
+                重新打开待审核
+              </AppButton>
+              <!-- withdrawn / superseded 是终态，不提供审核动作；下载、封禁、删除仍在「更多」里 -->
               <NDropdown
                 trigger="click"
                 placement="top-end"

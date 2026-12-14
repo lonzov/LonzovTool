@@ -4,6 +4,10 @@
  * 草稿可能包含完整源码（单份最大 2 MB），localStorage 的 5 MB 配额不够稳定，
  * 因此走 localforage（IndexedDB），写入失败时静默放弃——草稿只是便利功能，
  * 不能反过来挡住审核。
+ *
+ * 草稿按控制台账号 uid 隔离：同一浏览器切换账号后，后一位审核员不能读到前一位
+ * 未提交的编辑（其中可能含未公开源码）。旧版本键为 `submission:<id>`、不带账号，
+ * 这里不再读取；取不到当前账号 uid 时一律不读写，宁可丢草稿也不跨账号泄漏。
  */
 
 const DB_NAME = 'lonzovtool-console'
@@ -26,39 +30,43 @@ function getStore() {
   return storePromise
 }
 
-function draftKey(submissionId) {
-  return `submission:${submissionId}`
+function draftKey(uid, submissionId) {
+  return `draft:${uid}:${submissionId}`
 }
 
-export async function loadReviewDraft(submissionId) {
-  if (!submissionId) return null
+function scoped(uid, submissionId) {
+  return Number(uid) > 0 && Boolean(submissionId)
+}
+
+export async function loadReviewDraft(uid, submissionId) {
+  if (!scoped(uid, submissionId)) return null
   const store = await getStore()
   if (!store) return null
   try {
-    const draft = await store.getItem(draftKey(submissionId))
+    const draft = await store.getItem(draftKey(Number(uid), submissionId))
     return draft && typeof draft === 'object' ? draft : null
   } catch {
     return null
   }
 }
 
-export async function saveReviewDraft(submissionId, draft) {
-  if (!submissionId) return
+export async function saveReviewDraft(uid, submissionId, draft) {
+  if (!scoped(uid, submissionId)) return
   const store = await getStore()
   if (!store) return
   try {
-    await store.setItem(draftKey(submissionId), draft)
+    await store.setItem(draftKey(Number(uid), submissionId), draft)
   } catch {
     // 配额不足或浏览器禁用存储时放弃本次保存
   }
 }
 
-export async function clearReviewDraft(submissionId) {
-  if (!submissionId) return
+export async function clearReviewDraft(uid, submissionId) {
+  if (!scoped(uid, submissionId)) return
   const store = await getStore()
   if (!store) return
   try {
-    await store.removeItem(draftKey(submissionId))
+    await store.removeItem(draftKey(Number(uid), submissionId))
   } catch {
     // 清不掉也不影响审核主流程
   }

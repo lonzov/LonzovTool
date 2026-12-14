@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue'
 import { accountFetch } from '../account/accountRequest.js'
-import { compareVersions, normalizeManifest } from '../utils/pluginRuntime.js'
+import { PLUGIN_CHANGELOG_MAX_BYTES, compareVersions, normalizeManifest } from '../utils/pluginRuntime.js'
+import { PLUGIN_MAX_ENTRY_BYTES } from '../utils/pluginPackage.js'
 import { solveDownloadChallenge } from '../utils/pluginDownloadProof.js'
 import { getPluginSource, installPlugin, isMarketInstalledPlugin, pluginIdentity, pluginList } from './useRawJsonPlugins.js'
 
@@ -22,6 +23,52 @@ const MARKET_STORE = 'market'
 const MARKET_KEY = 'list'
 const MARKET_CACHE_SCHEMA = 4
 export const MARKET_PAGE_SIZE = 12
+
+const ICON_DATA_URL_RE = /^data:image\/(?:png|jpe?g|webp);base64,/i
+/** 与后端一致的图标解码上限；data URL 是 base64，字符长度约 4/3 于字节数 */
+const ICON_MAX_BYTES = 64 * 1024
+const ICON_MAX_DATA_URL_LENGTH = 96 * 1024
+const encoder = new TextEncoder()
+
+/**
+ * 市场接口下发的图标不可信：只接受 base64 位图 data URL，其余（外链/ SVG / 超大图）一律丢弃。
+ * 本地导入路径已用 canvas 重编码，这里补上市场路径的同类约束。
+ */
+function sanitizeMarketIcon(value) {
+  if (typeof value !== 'string') return ''
+  const icon = value.trim()
+  if (!icon || icon.length > ICON_MAX_DATA_URL_LENGTH) return ''
+  const match = ICON_DATA_URL_RE.exec(icon)
+  if (!match) return ''
+  const base64 = icon.slice(match[0].length)
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) return ''
+  if (typeof atob !== 'function') return ''
+  try {
+    return atob(base64).length <= ICON_MAX_BYTES ? icon : ''
+  } catch {
+    return ''
+  }
+}
+
+/** 按 UTF-8 字节截断文本；markdown 正文不按字符数截，因为中文 3 字节/字 */
+function clampTextBytes(text, maxBytes) {
+  const value = String(text ?? '')
+  if (!value || encoder.encode(value).length <= maxBytes) return value
+  let bytes = 0
+  let output = ''
+  for (const char of value) {
+    const size = encoder.encode(char).length
+    if (bytes + size > maxBytes) break
+    bytes += size
+    output += char
+  }
+  return output
+}
+
+/** 与本地 zip 导入的 changelog 上限对齐（来自插件内核常量） */
+export function clampPluginChangelog(text) {
+  return clampTextBytes(text, PLUGIN_CHANGELOG_MAX_BYTES)
+}
 
 export const marketItems = ref([])
 export const marketTotal = ref(0)
@@ -49,14 +96,18 @@ export const marketById = computed(() => {
 })
 
 function remoteForInstalled(plugin) {
-  const key = plugin.marketKey || ''
+  const key = plugin?.marketKey || ''
   if (key) {
-    const found = marketItems.value.find(item => item.plugin_key === key)
+    // 有完整市场标识就只认 key：作者下架/撤回后应视为「来源不可用」，
+    // 不能把同名不同作者的条目当成它的新版本
+    return marketItems.value.find(item => item.plugin_key === key)
       || updateCatalog.value.find(item => item.plugin_key === key)
-    if (found) return found
+      || null
   }
   // 旧版本安装记录没有 marketKey：只有市场里恰好一个同名插件时才敢回退
-  const matches = marketItems.value.filter(item => item.plugin_id === plugin.id)
+  const pluginId = plugin?.id || ''
+  if (!pluginId) return null
+  const matches = marketItems.value.filter(item => item.plugin_id === pluginId)
   return matches.length === 1 ? matches[0] : null
 }
 
@@ -123,19 +174,24 @@ async function recordMarketDownload(item) {
   try {
     const challenge = await accountFetch(`${pluginDownloadPath(item)}/download-challenge`, {
       cache: 'no-store',
+      timeoutMs: 10_000,
     })
     if (!challenge?.token) return
     const nonce = await solveDownloadChallenge(challenge.token, challenge.difficulty)
     const result = await accountFetch(`${pluginDownloadPath(item)}/download`, {
       method: 'POST',
       keepalive: true,
+      timeoutMs: 10_000,
       body: JSON.stringify({ challenge: challenge.token, nonce }),
     })
     markDownloaded(key, item.version)
     const target = marketItems.value.find(row => row.plugin_key === key)
     if (target && Number.isFinite(Number(result?.downloads))) {
       target.downloads = Number(result.downloads)
-      await writeMarketCache(marketItems.value, marketVersion.value)
+      // 只有「默认查询第一页」才能代表完整缓存：筛选/分页时写回会把子集当全量
+      if (isDefaultFirstPage()) {
+        await writeMarketCache(marketItems.value, marketVersion.value, marketTotal.value)
+      }
     }
   } catch {
     // 计数失败不重试；下一次更新时仍会尝试
@@ -169,8 +225,16 @@ async function readMarketCache() {
     try {
       const cached = await store.getItem(MARKET_KEY)
       if (!cached || !Array.isArray(cached.items) || cached.schema !== MARKET_CACHE_SCHEMA) return null
-      marketItems.value = cached.items
-      marketTotal.value = Number(cached.total) || cached.items.length
+      // 缓存可能被本机其它程序/旧版本写坏：过滤掉结构不成立的条目，
+      // 残留条目会直接进入卡片渲染与安装流程
+      const items = cached.items.filter(item => (
+        item && typeof item === 'object'
+        && typeof item.plugin_key === 'string' && item.plugin_key
+        && typeof item.plugin_id === 'string' && item.plugin_id
+      ))
+      if (!items.length && cached.items.length) return null
+      marketItems.value = items
+      marketTotal.value = Math.max(items.length, Number(cached.total) || 0)
       marketPage.value = 1
       marketVersion.value = String(cached.version || '')
       marketLoaded.value = true
@@ -213,6 +277,12 @@ function isDefaultQuery(q, category, tag) {
   return !q && !category && !tag
 }
 
+/** 缓存只能由「默认查询 + 第一页」写入，否则筛选/分页结果会被当成完整市场目录 */
+function isDefaultFirstPage() {
+  return isDefaultQuery(marketQuery.value, marketCategory.value, marketTag.value)
+    && Number(marketPage.value) === 1
+}
+
 async function fetchMarketPage({
   page = marketPage.value,
   q = marketQuery.value,
@@ -239,7 +309,7 @@ async function fetchMarketPage({
   marketTags.value = Array.isArray(payload?.tags) ? payload.tags : []
   marketVersion.value = response.headers.get('X-Plugins-Version') || marketVersion.value
   marketLoaded.value = true
-  if (writeCache && isDefaultQuery(q, category, tag)) {
+  if (writeCache && isDefaultQuery(q, category, tag) && marketPage.value === 1) {
     await writeMarketCache(marketItems.value, marketVersion.value, marketTotal.value)
   }
   return payload
@@ -298,7 +368,7 @@ export async function refreshMarket() {
       const version = await fetchRemoteVersion()
       if (version && version === marketVersion.value) return { changed: false }
     }
-    await fetchMarketPage({ writeCache: true })
+    await fetchMarketPage({ writeCache: isDefaultFirstPage() })
     return { changed: true }
   } catch (error) {
     marketError.value = error?.message || '暂时无法访问插件市场'
@@ -337,11 +407,13 @@ export async function checkMarketUpdates() {
 
 /** 卡片上按已安装版本给出动作：安装 / 已安装 / 更新 */
 export function marketActionFor(item) {
+  // 市场记录只按 plugin_key 对应；旧版记录（无 marketKey）仅在全局唯一同名时回退
+  const installedByKey = pluginList.value.find(plugin => plugin.marketKey === item.plugin_key)
   const legacyMatches = marketItems.value.filter(row => row.plugin_id === item.plugin_id)
-  const installed = pluginList.value.find(plugin => (
-    plugin.marketKey === item.plugin_key
-    || (!plugin.marketKey && plugin.id === item.plugin_id && legacyMatches.length === 1)
-  ))
+  const legacyInstalled = legacyMatches.length === 1
+    ? pluginList.value.find(plugin => !plugin.marketKey && plugin.id === item.plugin_id)
+    : null
+  const installed = installedByKey || legacyInstalled
   if (!installed) return 'install'
   return compareVersions(item.version, installed.version) > 0 ? 'update' : 'installed'
 }
@@ -352,7 +424,9 @@ export async function installMarketPlugin(item) {
   const detail = await accountFetch(
     `${pluginDownloadPath(item)}?v=${encodeURIComponent(item.version || '')}`,
   )
-  if (!detail?.manifest || !detail?.source) throw new Error('市场返回的插件包不完整')
+  if (!detail?.manifest || typeof detail.source !== 'string' || !detail.source.trim()) {
+    throw new Error('市场返回的插件包不完整')
+  }
   let manifest
   try {
     manifest = normalizeManifest(detail.manifest)
@@ -360,12 +434,27 @@ export async function installMarketPlugin(item) {
     throw new Error(`市场插件清单不合法：${error.message}`, { cause: error })
   }
   if (manifest.id !== item.plugin_id) throw new Error('市场插件清单与条目 id 不一致')
-  const source = String(detail.source)
+  // 市场展示字段以提交/审核结果为准：审核改过名称、简介、分类、标签时，
+  // 安装后的卡片与导出包也要跟市场一致，不能沿用作者原清单里的旧值
+  manifest.name = String(detail.name || manifest.name).trim() || manifest.name
+  if (detail.description) manifest.description = String(detail.description).trim()
+  if (detail.category) manifest.category = String(detail.category).trim()
+  if (Array.isArray(detail.tags) && detail.tags.length) {
+    manifest.tags = detail.tags.map(tag => String(tag)).slice(0, 6)
+  }
+  // 市场包没有经过 zip 解析，本地导入的体积上限必须在这里补一份：
+  // 接口异常/被篡改时前端不能把超大源码原样写进 IndexedDB
+  const source = detail.source
+  const sourceBytes = new TextEncoder().encode(source).length
+  if (sourceBytes > PLUGIN_MAX_ENTRY_BYTES) {
+    throw new Error('市场插件源码超过 2 MB，已拒绝安装')
+  }
   let changelog = ''
   if (detail.has_changelog) {
     try {
       const payload = await accountFetch(`${pluginDownloadPath(item)}/changelog`)
-      changelog = String(payload?.changelog || '')
+      // 契约上限 5 KB：超长正文截断而不是阻断安装
+      changelog = clampPluginChangelog(payload?.changelog)
     } catch {
       // 更新日志取不到不影响安装；本地下载包会缺这一项
     }
@@ -374,17 +463,18 @@ export async function installMarketPlugin(item) {
     {
       manifest,
       source,
-      iconUrl: detail.icon || item.icon || '',
+      // 外链图标/SVG/超大 data URL 一律丢弃，不阻断安装
+      iconUrl: sanitizeMarketIcon(detail.icon) || sanitizeMarketIcon(item.icon),
       fileName: `${manifest.id}.js`,
-      bytes: new TextEncoder().encode(source).length,
+      bytes: sourceBytes,
       changelog,
       author: detail.author || item.author || '',
       authorUid: Number(detail.author_uid || item.author_uid) || 0,
     },
     { overwrite: true, identity: item.plugin_key, marketKey: item.plugin_key },
   )
-  // 安装流程结束前必须让计数请求落地：页面切走后未完成的 POST 会留下未使用的挑战，计数也不会增加
-  await recordMarketDownload(item).catch(() => {})
+  // 计数在后台完成，不阻塞安装：挑战/证明失败只影响计数，安装结果立即返回
+  recordMarketDownload(item).catch(() => {})
   return result
 }
 
@@ -496,6 +586,7 @@ function manifestOf(plugin) {
   if (plugin.category) manifest.category = plugin.category
   if (plugin.entry) manifest.entry = plugin.entry
   if (plugin.license) manifest.license = plugin.license
+  if (plugin.textInput === false) manifest.textInput = false
   if (plugin.changelogPath) manifest.changelog = plugin.changelogPath
   return manifest
 }
@@ -505,14 +596,15 @@ function manifestOf(plugin) {
  * @param {{ name: string, summary: string, description: string, category: string, tags: string[], icon: string }} form
  */
 export async function submitPluginToMarket(form) {
+  // 先抢占提交锁再读源码：读 IDB 是异步的，置位放在 await 之后会漏掉双击的第二发
+  if (submitBusy.value) throw new Error('正在提交，请稍候')
   const plugin = submitTarget.value
   if (!plugin) throw new Error('没有待提交的插件')
-  const source = await getPluginSource(pluginIdentity(plugin))
-  if (!source) throw new Error('本地插件数据读取失败，请重新安装后再提交')
-
   submitBusy.value = true
   submitError.value = ''
   try {
+    const source = await getPluginSource(pluginIdentity(plugin))
+    if (!source) throw new Error('本地插件数据读取失败，请重新安装后再提交')
     const payload = await accountFetch(SUBMIT_URL, {
       method: 'POST',
       body: JSON.stringify({

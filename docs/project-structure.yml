@@ -198,7 +198,7 @@ src:
     useRawJsonEditor.js: T显编辑器核心状态与逻辑（模块级单例）
     useRawJsonLayout.js: T显编辑器桌面端分栏尺寸：宽度按像素、上下分栏按比例，含越界收口与 localStorage 持久化（模块级单例）
     useRawJsonLang.js: T显编辑器语言包状态与 localforage(IndexedDB) 持久化（模块级单例）
-    useRawJsonPlugins.js: T显编辑器插件状态与 IndexedDB 持久化、包导入/安装/卸载与生成结果落地（按市场完整标识区分同名插件，模块级单例）
+    useRawJsonPlugins.js: T显编辑器插件状态与 IndexedDB 持久化、包导入/安装/卸载与生成结果落地（市场完整标识优先、跨标签同步、模块级单例）
     useRawJsonPluginMarket.js: T显编辑器插件市场：分页搜索/分类标签筛选、IndexedDB 列表缓存、版本号刷新、发现/安装/更新与提交审核（模块级单例）
     useRawJsonSimulator.js: T显编辑器预览模拟器状态与 localStorage 持久化（模块级单例）
     useRawJsonRenderMode.js: T显编辑器渲染模式（游戏 / JSON）状态与 localStorage 持久化（模块级单例）
@@ -236,11 +236,11 @@ src:
     scrollToTop.js: 回顶的物理缓动
     listMotion.js: 列表行的增删与上下交换过渡（高度收放、FLIP 位移、层次淡化），元素条与翻译键内部列表共用
     zip.js: 最小 ZIP 只读解析（中央目录 + store/deflate），供资源包导入读取内部文件
-    pluginRuntime.js: T显编辑器插件内核：清单校验（含标签/开源声明/更新日志）、版本比较、Worker 沙箱执行、文本/元素/Markdown 展示结果规整
+    pluginRuntime.js: T显编辑器插件内核：清单校验（含标签/开源声明/更新日志/长度上限）、版本比较、opaque-origin sandbox iframe 内 Worker 执行、文本/元素/Markdown 结果规整与输出上限
     pluginPackage.js: T显编辑器插件包解析（.zip 的 manifest.json + 入口 + 图标 + 更新日志，或带 @plugin 清单的单文件 .js）
     pluginZip.js: T显编辑器已安装插件导出：最小 store ZIP 写入器与浏览器下载
     pluginDownloadProof.js: 插件下载计数的静默 SHA-256 工作量证明求解
-    pluginPersistence.js: 插件字段与 input.storage 的浏览器本地持久化，命名空间 plugins-本地插件身份-字段id
+    pluginPersistence.js: 插件字段与 input.storage 的浏览器本地持久化，按插件身份编码命名空间并兼容旧键
     samplePlugin.js: T显编辑器内置示例插件源码（渐变色文本），用于试跑与格式示例
     langPackFile.js: 语言包文件读取
     scrollToElement.js: 元素滚动定位到顶部对齐位置（带顶部留白与移动端 Chrome 重复滚动失效的规避）

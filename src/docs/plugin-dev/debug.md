@@ -50,7 +50,7 @@ if (!(count >= 1 && count <= 5)) {
 | 插件要求apiVersion … | `apiVersion` 只能写 `1` 或省略 |
 | 参数key重复 | 同一个插件里字段 `key` 不能重复 |
 | 参数xxx是下拉框但没有options | `select` 必须提供非空的 `options` |
-| 插件源码不能使用import | 删掉 `import`，把代码合并进当前文件；动态 `import()` 也不行 |
+| 插件加载失败（含 import） | 沙箱不允许加载外部模块：删掉 `import` / 动态 `import()`，把代码合并进当前文件；`eval` 与 `new Function` 也不可用 |
 
 ### 运行阶段
 
@@ -100,7 +100,7 @@ return { elements: [{ selector: 'p' }] }
 ```
 
 ```js
-// 3. 用了 import
+// 3. 用了 import（沙箱不允许加载外部模块）
 import { something } from './other.js'
 ```
 

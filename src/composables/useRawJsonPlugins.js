@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue'
 import { parsePluginFile, parsePluginSource } from '../utils/pluginPackage.js'
 import {
-  assertPluginSourceSafe, buildDefaultOptions, compareVersions, normalizeGeneratedResult, runPlugin,
+  buildDefaultOptions, compareVersions, normalizeGeneratedResult, runPlugin,
 } from '../utils/pluginRuntime.js'
 import { SAMPLE_PLUGIN_SOURCE } from '../utils/samplePlugin.js'
 import { applyPluginStorageWrites, loadPluginStorage } from '../utils/pluginPersistence.js'
@@ -25,6 +25,9 @@ const DB_NAME = 'lonzovtool-rawjson-plugins'
 const STORE_NAME = 'plugins'
 const PREFIX_META = 'meta:'
 const PREFIX_DATA = 'data:'
+const PLUGIN_LIST_CHANNEL = 'lonzovtool-rawjson-plugins'
+/** 上限防止本地存储被无限插件占满；正常使用远达不到 */
+export const MAX_INSTALLED_PLUGINS = 100
 
 /** 本地导入用 manifest.id；市场安装用 uid/plugin-id，避免不同作者的插件同名覆盖 */
 export function pluginIdentity(plugin) {
@@ -116,6 +119,31 @@ async function loadMetas(store) {
   return metas.filter(Boolean)
 }
 
+// ========== 多标签页同步 ==========
+let listChannel = null
+let listListenerAttached = false
+
+function getListChannel() {
+  if (import.meta.env.SSR || typeof BroadcastChannel === 'undefined') return null
+  if (!listChannel) listChannel = new BroadcastChannel(PLUGIN_LIST_CHANNEL)
+  return listChannel
+}
+
+function broadcastPluginListChange() {
+  try {
+    getListChannel()?.postMessage({ type: 'changed' })
+  } catch { /* 浏览器不支持时忽略 */ }
+}
+
+function watchPluginListChanges() {
+  const channel = getListChannel()
+  if (!channel || listListenerAttached) return
+  listListenerAttached = true
+  channel.addEventListener('message', event => {
+    if (event.data?.type === 'changed') initPluginStore()
+  })
+}
+
 // ========== 生命周期 ==========
 export async function initPluginStore() {
   if (import.meta.env.SSR) return
@@ -126,6 +154,7 @@ export async function initPluginStore() {
     pluginList.value = (await loadMetas(store))
       .map(meta => ({ ...meta, identity: meta.identity || meta.id }))
       .sort((a, b) => (b.installedAt || 0) - (a.installedAt || 0))
+    watchPluginListChanges()
   } catch { /* 读取失败按「未安装任何插件」处理 */ } finally {
     pluginLoading.value = false
   }
@@ -133,9 +162,13 @@ export async function initPluginStore() {
 
 // ========== 查询 ==========
 export function findInstalledPlugin(idOrIdentity) {
-  return pluginList.value.find(plugin => (
-    pluginIdentity(plugin) === idOrIdentity || plugin.id === idOrIdentity
-  )) || null
+  const key = String(idOrIdentity ?? '')
+  if (!key) return null
+  const byIdentity = pluginList.value.find(plugin => pluginIdentity(plugin) === key)
+  if (byIdentity) return byIdentity
+  // 只有 id 唯一命中时才回退：本地与市场插件可能共用 plugin_id，不能靠顺序猜
+  const byId = pluginList.value.filter(plugin => plugin.id === key)
+  return byId.length === 1 ? byId[0] : null
 }
 
 // ========== 安装 / 卸载 ==========
@@ -147,13 +180,15 @@ export function findInstalledPlugin(idOrIdentity) {
  */
 export async function installPlugin(draft, { overwrite = false, identity = '', marketKey = '' } = {}) {
   if (!draft?.manifest || !draft.source) throw new Error('插件数据不完整')
-  assertPluginSourceSafe(draft.source)
   const store = await getStore()
   if (!store) throw new Error('当前环境不支持本地存储，无法安装插件')
   const localId = draft.manifest.id
   const installedIdentity = identity || localId
   const existing = findInstalledPlugin(installedIdentity)
   if (existing && !overwrite) return { needsConfirm: true, existing }
+  if (!existing && pluginList.value.length >= MAX_INSTALLED_PLUGINS) {
+    throw new Error(`已安装插件过多（上限 ${MAX_INSTALLED_PLUGINS} 个），请先卸载不再使用的插件`)
+  }
   // 旧版市场插件没有完整身份：首次从市场更新时把旧记录替换掉，避免同 id 出现两份
   const legacy = installedIdentity !== localId
     ? pluginList.value.find(item => item.id === localId && !item.marketKey && pluginIdentity(item) === localId)
@@ -208,31 +243,47 @@ export async function installPlugin(draft, { overwrite = false, identity = '', m
       await store.removeItem(PREFIX_META + pluginIdentity(legacy))
     } catch { /* 新记录已落盘，旧键清理失败不影响运行 */ }
   }
+  broadcastPluginListChange()
   return { meta }
 }
 
 export async function uninstallPlugin(id) {
-  pluginList.value = pluginList.value.filter(plugin => pluginIdentity(plugin) !== id && plugin.id !== id)
-  if (pluginRunId.value === id) pluginRunId.value = pluginIdentity(enabledPlugins.value[0])
+  const target = findInstalledPlugin(id)
+  if (!target) return false
+  const identity = pluginIdentity(target)
+  pluginList.value = pluginList.value.filter(plugin => pluginIdentity(plugin) !== identity)
+  if (pluginRunId.value === identity) pluginRunId.value = pluginIdentity(enabledPlugins.value[0])
+  let persisted = true
   try {
     const store = await getStore()
     if (store) {
-      await store.removeItem(PREFIX_META + id)
-      await store.removeItem(PREFIX_DATA + id)
+      await store.removeItem(PREFIX_META + identity)
+      await store.removeItem(PREFIX_DATA + identity)
     }
-  } catch { /* 内存已更新，落盘失败不阻断 */ }
+  } catch { persisted = false }
+  // 落盘失败时内存已先删：回读存储，别让界面与磁盘状态长期不一致
+  if (!persisted) await initPluginStore()
+  broadcastPluginListChange()
+  return persisted
 }
 
-/** 启用/停用：只影响运行入口，不动插件本体 */
+/** 启用/停用：只影响运行入口，不动插件本体；返回落盘是否成功 */
 export async function setPluginEnabled(id, enabled) {
-  const index = pluginList.value.findIndex(plugin => pluginIdentity(plugin) === id)
-  if (index < 0) return
-  const meta = toStorable({ ...pluginList.value[index], enabled: Boolean(enabled) })
+  const target = findInstalledPlugin(id)
+  if (!target) return false
+  const index = pluginList.value.indexOf(target)
+  if (index < 0) return false
+  const previous = pluginList.value[index]
+  const meta = toStorable({ ...target, enabled: Boolean(enabled) })
   pluginList.value.splice(index, 1, meta)
+  let persisted = true
   try {
     const store = await getStore()
-    if (store) await store.setItem(PREFIX_META + id, meta)
-  } catch { /* 内存已更新，落盘失败不阻断 */ }
+    if (store) await store.setItem(PREFIX_META + pluginIdentity(target), meta)
+  } catch { persisted = false }
+  if (!persisted) pluginList.value.splice(index, 1, previous)
+  broadcastPluginListChange()
+  return persisted
 }
 
 /** 内置示例插件：让没有现成包的用户也能立刻试跑一次 */
@@ -276,10 +327,9 @@ export function closePluginDrawer() {
  * @param {{ pluginId?: string, targetIdx?: number|null, text?: string, draft?: boolean }} [options]
  */
 export function openPluginRun({ pluginId = '', targetIdx = null, text = '', draft = false } = {}) {
-  const requested = pluginId ? enabledPlugins.value.find(plugin => (
-    pluginIdentity(plugin) === pluginId || plugin.id === pluginId
-  )) : null
-  pluginRunId.value = pluginIdentity(requested) || pluginIdentity(enabledPlugins.value[0])
+  const candidate = pluginId ? findInstalledPlugin(pluginId) : null
+  const requested = candidate && candidate.enabled !== false ? candidate : null
+  pluginRunId.value = pluginIdentity(requested) || pluginIdentity(enabledPlugins.value[0]) || ''
   pluginRunTargetIdx.value = targetIdx === null || targetIdx === undefined ? null : Number(targetIdx)
   pluginRunText.value = String(text ?? '')
   pluginRunDraft.value = Boolean(draft)
@@ -330,11 +380,16 @@ export async function runInstalledPlugin(id, input, options = {}) {
   const identity = pluginIdentity(plugin)
   const source = await readPluginSource(identity)
   const { commitStorage = true, ...runOptions } = options
-  return normalizeGeneratedResult(await runPlugin(source, input, {
+  // 存储写入先挂起：结果没通过收口校验时不能留下副作用
+  let pendingWrites = null
+  const raw = await runPlugin(source, input, {
     ...runOptions,
     storage: loadPluginStorage(identity),
-    onStorageWrites: commitStorage ? writes => applyPluginStorageWrites(identity, writes) : undefined,
-  }))
+    onStorageWrites: writes => { pendingWrites = writes },
+  })
+  const result = normalizeGeneratedResult(raw)
+  if (commitStorage && pendingWrites) applyPluginStorageWrites(identity, pendingWrites)
+  return result
 }
 
 /**
