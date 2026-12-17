@@ -299,8 +299,16 @@ src:
     SubmitView.vue: 网址提交页，卡片式表单 + 极验人机验证，规则清单置于卡片下方
     NotFoundView.vue: 404 页面，注入 noindex meta 防止爬虫收录无效 URL
     DevOptionsView.vue: 开发者选项页（生产也注册，不进预渲染与收录），含运行环境与版本、服务器连通性三连测、常用入口与本地数据清理
-    DevPaletteView.vue: 设计规范调色板页（仅开发环境注册），展示色阶、语义 token、对比度与 Naive 组件渲染
+    DevPaletteView.vue: 设计规范调色板页（仅开发环境注册），展示色阶、语义 token、对比度与 Naive 组件渲染，并链接组件预览页与 Markdown 排版预览页
+    DevComponentsView.vue: 组件预览页（仅开发环境注册），自研组件、调整过的 Naive 组件与项目在用 Naive 组件的统一示例页，组件目录挂在全局侧边栏分类栏，随滚动高亮并自动定位当前项
     DevMarkdownView.vue: Markdown 排版预览页（仅开发环境注册），按文档页同宽同字号查看排版、代码块、标注块与灯箱表现
+    dev-components:
+      inventory.js: 组件预览页的目录与卡片元信息，三组组件共用一份，导航与卡片不各写清单
+      preview.css: 组件预览页共享样式（卡片、示例区与响应式），仅由组件预览页加载
+      PreviewCard.vue: 组件预览卡片外壳，按 id 取元信息渲染名称、中文名、来源与说明，并作为页面锚点
+      CustomComponentsSection.vue: 自研组件预览分区，AppButton / AppModal / AppDrawer / AppScrollbar / InputOtp / SheetHandle 的交互示例
+      ThemedNaiveSection.vue: 调整过的 Naive 组件预览分区，展示 naive-theme.js 与 main.css 中定制过的 18 个组件（Button / Modal / Menu 已由自研组件封装且底层不直接使用，不在此列）
+      UsedNaiveSection.vue: 项目在用的 Naive 组件预览分区，展示已直接使用且无单独主题映射的 20 个组件
 public:
   sw.js: Service Worker，手写实现 StaleWhileRevalidate 缓存优先 + 离线诊断回退 + 消息协议，CACHE_VERSION 驱动更新提示
   promo/: 首页推广素材目录，SW 对该目录不缓存

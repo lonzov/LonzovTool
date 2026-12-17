@@ -93,7 +93,7 @@ token 生成的 CSS 由 `vite.config.js` 的 `injectThemeTokens` 插件以 `head
 
 ## 验收
 
-`pnpm dev` 后访问 `/dev/palette`：色阶、语义 token、WCAG 对比度矩阵、圆角与阴影、以及 Naive 各组件在深浅两套主题下的实际渲染。
+`pnpm dev` 后访问 `/dev/palette`：色阶、语义 token、WCAG 对比度矩阵、圆角与阴影、以及 Naive 各组件在深浅两套主题下的实际渲染。设计规范页顶部有入口前往 `/dev/components`：自研组件、调整过的 Naive 组件与项目在用的 Naive 组件都在当前主题下展示，适合组件选型与主题映射回归时一并核对。已被项目组件封装、且底层不直接使用的 Naive 组件（Button / Modal / Menu）不单独展示，页面操作、弹窗与站点菜单分别使用 `AppButton`、`AppModal`、`AppMenu`。
 
 变量名写错时 Naive 会静默忽略，只看色块看不出来，所以改完必须在这里对照组件渲染。组件渲染区用嵌套 `NConfigProvider` + `data-theme` 强制两套主题并排，方便直接对比。
 

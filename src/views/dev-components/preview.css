@@ -1,0 +1,372 @@
+/* 开发环境组件预览页的共享样式，由 DevComponentsView 引入；仅 dev 路由加载，不进生产构建。 */
+
+.dc-page {
+  padding: 8px 0 48px;
+  color: var(--foreground);
+  font-size: 14px;
+}
+
+/* ===== 页头 ===== */
+
+.dc-hero {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+  margin-bottom: 28px;
+}
+
+.dc-hero__main {
+  max-width: 680px;
+}
+
+.dc-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding: 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  corner-shape: round;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.6;
+}
+
+.dc-hero__title {
+  margin-bottom: 8px;
+  color: var(--foreground);
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.dc-hero__desc {
+  color: var(--muted-foreground);
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.dc-hero__links {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
+
+.dc-link {
+  padding-bottom: 2px;
+  border-bottom: 1px dashed var(--border-strong);
+  color: var(--foreground);
+  font-size: 14px;
+  line-height: 1.5;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: border-color 0.2s ease;
+}
+
+.dc-link:hover {
+  border-bottom-style: solid;
+  border-bottom-color: var(--foreground);
+}
+
+.dc-link:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}
+
+/* ===== 内容区（目录由全局侧边栏承担） ===== */
+
+.dc-main {
+  display: flex;
+  flex-direction: column;
+  gap: 40px;
+  min-width: 0;
+}
+
+.dc-section {
+  min-width: 0;
+}
+
+.dc-section__head {
+  margin-bottom: 16px;
+}
+
+.dc-section__title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.dc-section__title {
+  color: var(--foreground);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.dc-section__count {
+  padding: 1px 7px;
+  border-radius: var(--radius-full);
+  corner-shape: round;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.6;
+}
+
+.dc-section__desc {
+  max-width: 760px;
+  color: var(--muted-foreground);
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.dc-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+/* ===== 组件卡片 ===== */
+
+.dc-card {
+  scroll-margin-top: 16px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+}
+
+.dc-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 16px 20px 0;
+}
+
+.dc-card__heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.dc-card__name {
+  color: var(--foreground);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.dc-card__label {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.dc-card__source {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-family: 'Cascadia Code', 'Fira Code', Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dc-card__desc {
+  max-width: 780px;
+  padding: 6px 20px 0;
+  color: var(--muted-foreground);
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.dc-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 18px 20px 20px;
+}
+
+/* ===== 示例块 ===== */
+
+.dc-example {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.dc-example__label {
+  color: var(--muted-foreground);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.dc-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.dc-row--top {
+  align-items: flex-start;
+}
+
+.dc-row--between {
+  justify-content: space-between;
+}
+
+.dc-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.dc-stack--stretch {
+  align-items: stretch;
+  width: 100%;
+  max-width: 360px;
+}
+
+.dc-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  width: 100%;
+}
+
+.dc-note {
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.dc-note code,
+.dc-card__desc code {
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  background: var(--muted);
+  font-family: 'Cascadia Code', 'Fira Code', Consolas, monospace;
+  font-size: 0.92em;
+}
+
+/* 演示控件统一限宽，避免拉伸到整张卡片 */
+.dc-control {
+  width: 100%;
+  max-width: 240px;
+  min-width: 0;
+}
+
+.dc-control--sm {
+  max-width: 200px;
+}
+
+.dc-control--wide {
+  max-width: 320px;
+}
+
+.dc-control--full {
+  max-width: none;
+}
+
+/* 需要边框围合的演示舞台：轮播、滚动区、分栏、菜单、模拟抽屉等 */
+.dc-stage {
+  position: relative;
+  width: 100%;
+  max-width: 420px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--background);
+}
+
+.dc-stage--sm {
+  max-width: 280px;
+}
+
+.dc-stage--pad {
+  padding: 16px;
+}
+
+.dc-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+/* ===== 响应式 ===== */
+
+@media (width <= 640px) {
+  .dc-page {
+    padding: 0 0 32px;
+  }
+
+  .dc-hero {
+    margin-bottom: 24px;
+  }
+
+  .dc-hero__title {
+    font-size: 20px;
+  }
+
+  .dc-section__title {
+    font-size: 16px;
+  }
+
+  .dc-card {
+    scroll-margin-top: 72px;
+  }
+
+  .dc-card__head {
+    padding: 14px 14px 0;
+  }
+
+  .dc-card__desc {
+    padding: 6px 14px 0;
+  }
+
+  .dc-card__body {
+    gap: 16px;
+    padding: 14px 14px 16px;
+  }
+
+  .dc-main {
+    gap: 32px;
+  }
+
+  .dc-row {
+    gap: 8px;
+  }
+}

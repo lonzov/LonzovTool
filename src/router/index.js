@@ -749,6 +749,11 @@ export const routes = [
           name: 'dev-markdown',
           component: () => import('../views/DevMarkdownView.vue'),
         },
+        {
+          path: '/dev/components',
+          name: 'dev-components',
+          component: () => import('../views/DevComponentsView.vue'),
+        },
       ]
     : []),
   {

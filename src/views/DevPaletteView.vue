@@ -218,7 +218,10 @@ const neutralSwatches = computed(() => Object.entries(neutral))
           <code>themeOverrides</code> 映射，不再用 CSS 硬覆盖。
         </p>
       </div>
-      <RouterLink class="palette-link" to="/dev/markdown">Markdown 排版预览 →</RouterLink>
+      <nav class="palette-links" aria-label="相关页面">
+        <RouterLink class="palette-link" to="/dev/components">组件预览 →</RouterLink>
+        <RouterLink class="palette-link" to="/dev/markdown">Markdown 排版预览 →</RouterLink>
+      </nav>
     </header>
 
     <!-- ===== 基础色阶 ===== -->
@@ -518,6 +521,13 @@ const neutralSwatches = computed(() => Object.entries(neutral))
   border-radius: var(--radius-xs);
   font-family: 'Cascadia Code', 'Fira Code', Consolas, monospace;
   font-size: 0.9em;
+}
+
+.palette-links {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
 }
 
 .palette-link {
