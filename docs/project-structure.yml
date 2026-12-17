@@ -81,6 +81,7 @@ src:
       RawJsonPluginDrawer.vue: T显编辑器：插件抽屉（发现/导入/已安装三页，搜索与分类/标签级联筛选、导入文档入口、更新日志弹窗、已安装导出 ZIP）
       RawJsonPluginCard.vue: T显编辑器：插件卡片（图标/名称/作者版本体积下载量/开源声明/说明/运行或安装/本地导入标记/更新日志/启用开关/更多菜单），市场安装为主操作图标按钮，已安装菜单带操作图标
       RawJsonPluginRunModal.vue: T显编辑器：插件生成弹窗（按清单渲染参数表单 + 实时预览 + 写入元素）
+      RawJsonPluginCheckboxField.vue: T显编辑器：插件选择控件（对号勾选/圆形/圆角矩形三种样式，单选/多选、互斥项与数量限制）
       RawJsonPluginSubmitModal.vue: T显编辑器：提交到市场弹窗（登录判定与等级配额提示、清单预填、图标压缩、提交审核）
       RawJsonPluginChangelogModal.vue: T显编辑器：插件更新日志弹窗（单独拉取并禁用原始 HTML 渲染 Markdown）
       ui:

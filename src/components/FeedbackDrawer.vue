@@ -894,12 +894,6 @@ onBeforeUnmount(() => {
   margin-bottom: 4px;
 }
 
-/* 单选项的指示器必须是正圆：主题的通用圆角会把 14px 的圆点压成圆角方块 */
-.fb-type :deep(.n-radio__dot) {
-  border-radius: 50%;
-  corner-shape: round;
-}
-
 .fb-type :deep(.n-radio) {
   margin-right: 18px;
 }

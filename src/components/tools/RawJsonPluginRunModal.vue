@@ -5,6 +5,7 @@ import AppButton from '../ui/AppButton.vue'
 import AppModal from '../ui/AppModal.vue'
 import MarkdownRenderer from '../MarkdownRenderer.vue'
 import RawJsonPreviewBox from './RawJsonPreviewBox.vue'
+import RawJsonPluginCheckboxField from './RawJsonPluginCheckboxField.vue'
 import {
   applyGeneration, buildDefaultOptions, buildPluginInput, closePluginRun, enabledPlugins,
   openPluginDrawer, pluginIdentity, pluginList, pluginRunDraft, pluginRunId, pluginRunTargetIdx,
@@ -13,6 +14,7 @@ import {
 import { closeEditModal, encodeEscapes, formText as editorFormText } from '../../composables/useRawJsonEditor.js'
 import { loadPersistedFieldOptions, persistFieldOptions } from '../../utils/pluginPersistence.js'
 import { renderMcText, renderRawtext } from '../../utils/mcTextRender.js'
+import { checkboxSelectionError } from '../../utils/pluginRuntime.js'
 import { lookupTranslate } from '../../composables/useRawJsonLang.js'
 import { simulator } from '../../composables/useRawJsonSimulator.js'
 
@@ -42,6 +44,24 @@ const currentPlugin = computed(() => (
 
 /** 插件声明 textInput:false 时不显示输入文本框；input.text 依然从目标元素带入，插件可按需读取 */
 const showTextInput = computed(() => currentPlugin.value?.textInput !== false)
+
+const formErrors = computed(() => {
+  const errors = {}
+  for (const field of currentPlugin.value?.fields || []) {
+    if (field.type !== 'checkbox') continue
+    const error = checkboxSelectionError(field, formOptions.value[field.key])
+    if (error) errors[field.key] = error
+  }
+  return errors
+})
+const hasFormError = computed(() => Object.keys(formErrors.value).length > 0)
+
+function formErrorText(plugin) {
+  for (const field of plugin?.fields || []) {
+    if (formErrors.value[field.key]) return `${field.label}：${formErrors.value[field.key]}`
+  }
+  return ''
+}
 
 function formatPluginError(error) {
   const text = String(error?.message || error || '插件运行失败')
@@ -111,6 +131,18 @@ async function refreshPreview({ immediate = false } = {}) {
   if (!plugin) return
   clearTimeout(previewTimer)
   const run = async () => {
+    const errorText = formErrorText(plugin)
+    if (errorText) {
+      previewController?.abort()
+      previewController = null
+      previewBusy.value = false
+      previewHtml.value = ''
+      previewMarkdown.value = ''
+      previewKind.value = ''
+      previewCount.value = 1
+      previewError.value = errorText
+      return
+    }
     const controller = new AbortController()
     previewController?.abort()
     previewController = controller
@@ -155,6 +187,11 @@ function onOptionChange() {
   const plugin = currentPlugin.value
   if (plugin) persistFieldOptions(plugin, formOptions.value)
   refreshPreview()
+}
+
+function onCheckboxChange(field, value) {
+  formOptions.value[field.key] = value
+  onOptionChange()
 }
 
 function onTextInput() {
@@ -204,6 +241,11 @@ function onShowChange(visible) {
 async function doGenerate() {
   const plugin = currentPlugin.value
   if (!plugin || generating.value) return
+  const errorText = formErrorText(plugin)
+  if (errorText) {
+    message.warning(errorText)
+    return
+  }
   const controller = new AbortController()
   generateController?.abort()
   generateController = controller
@@ -348,6 +390,15 @@ onBeforeUnmount(() => {
           class="run-switch"
           @update:value="onOptionChange"
         />
+        <RawJsonPluginCheckboxField
+          v-else-if="field.type === 'checkbox'"
+          :id="`plugin-field-${field.key}`"
+          :field="field"
+          :model-value="formOptions[field.key]"
+          :invalid="Boolean(formErrors[field.key])"
+          @update:model-value="value => onCheckboxChange(field, value)"
+        />
+        <p v-if="formErrors[field.key]" class="run-field-error">{{ formErrors[field.key] }}</p>
       </div>
 
       <div v-if="showTextInput" class="run-field">
@@ -397,7 +448,7 @@ onBeforeUnmount(() => {
           v-if="previewKind !== 'display'"
           variant="solid"
           size="sm"
-          :disabled="!currentPlugin"
+          :disabled="!currentPlugin || hasFormError"
           :loading="generating"
           @click="doGenerate"
         >
@@ -424,6 +475,7 @@ onBeforeUnmount(() => {
   transition: color 0.4s ease;
 }
 .run-hint { margin: 0; font-size: 11px; color: var(--muted-foreground); transition: color 0.4s ease; }
+.run-field-error { margin: 0; font-size: 11px; color: var(--destructive); transition: color 0.4s ease; }
 
 .run-input-mono :deep(.n-input__textarea-el),
 .run-input-mono :deep(.n-input__input-el) {

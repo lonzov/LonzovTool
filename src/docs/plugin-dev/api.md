@@ -51,12 +51,14 @@
 | 属性          | 适用            | 说明                                                                                                                           |
 | ------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | `key`         | 全部            | 必填；字母或下划线开头，后续字母、数字、下划线、点、短横线，最长32位；不能重复，不能用 `__proto__`、`prototype`、`constructor` |
-| `type`        | 全部            | `text` / `textarea` / `number` / `color` / `select` / `switch`，缺省 `text`                                                    |
+| `type`        | 全部            | `text` / `textarea` / `number` / `color` / `select` / `switch` / `checkbox`，缺省 `text`                                     |
 | `label`       | 全部            | 控件标题，缺省显示 `key`                                                                                                       |
 | `default`     | 全部            | 默认值，规则见下表                                                                                                             |
 | `placeholder` | text / textarea | 输入提示                                                                                                                       |
-| `min` / `max` | number          | 只约束控件输入，**不会替插件校验**                                                                                             |
-| `options`     | select          | 必填且非空，最多100项；每项 `{ label, value }`                                                                                 |
+| `min` / `max` | number / checkbox | number：约束控件输入（**不会替插件校验**）；checkbox：最少/最多可选项数，不满足时无法生成                                   |
+| `options`     | select / checkbox | 必填且非空，最多100项；具体规则见下表及「选择控件」                                                                          |
+| `style`       | checkbox        | `check`（对号勾选，缺省）/ `circle`（圆形）/ `rounded`（圆角矩形）；整组统一，不能逐项配置                                     |
+| `multiple`    | checkbox        | 是否多选，缺省 `false`（单选）；三种样式都支持多选                                                                             |
 | `persist`     | 全部            | 为 `true` 时由宿主保存该字段值，下次打开运行弹窗恢复；只覆盖字段，`input.text` 不参与                                          |
 
 | `type`     | 控件     | 值的类型          | 缺省值                                                  |
@@ -67,6 +69,18 @@
 | `color`    | 取色器   | string，`#RRGGBB` | `#FFFFFF`                                               |
 | `select`   | 下拉选择 | 选项的 `value`    | `default` 不在选项中时取第一项                          |
 | `switch`   | 开关     | boolean           | 只有 `default: true` 才为开                             |
+| `checkbox` | 复选/单选组 | 单选：选项的 `value` 或 `null`；多选：选项 `value` 数组 | 取 `default` 中有效值；单选无效时为 `null`，多选无效时为 `[]` |
+
+### 选择控件（`checkbox`）
+
+选择控件适合需要让用户从固定选项里选一个或多个的场景：单选保持缺省 `multiple: false`，多选设 `"multiple": true`。一组选项使用同一种外观，单选与多选外观相同：`check` 对号勾选（Checkbox）、`circle` 圆形选择框（Radio 外观）、`rounded` 圆角矩形选择框（与 `circle` 同一套 Radio 结构，仅选择框圆角更小）。
+
+- 样式与模式：`multiple` 缺省 `false`，三种样式都可以显式设 `"multiple": true` 切到多选；单选与多选只是选择逻辑不同，选项外观不变；样式由字段级 `style` 统一控制，选项不支持独立配置样式。
+- 选项 `value` 只能是字符串、数字或布尔（不能为 `null`）且不能重复；支持写成标量或 `{ label, value, exclusive? }`。
+- 互斥项：选项加 `"exclusive": true`。多选时选中它只会保留它自己，并置灰其余选项；取消后恢复。单选本身互斥，该标记不产生额外效果。
+- 多选数量：`min` 默认 0、`max` 默认选项数，取值均为整数且 `0 ≤ min ≤ max ≤ 选项数`。达到 `max` 后未选项置灰；少于 `min` 时弹窗提示「至少选择 N 项」并阻止预览/生成。
+- 单选数量：`min` 只能是 0 或 1（默认 0），`max` 只能是 1（默认 1）；`min: 1` 表示必选。单选时 `circle` / `rounded` 选中后不能取消，`check` 单选在 `min: 0` 时可再点一次取消；多选时三种样式都可以取消已选项（少于 `min` 会提示）。
+- `default`：单选写一个选项 `value`，多选写数组；无效值会被忽略，多选默认值同样按互斥与 `max` 收口。默认值不满足 `min` 时，打开弹窗就会提示。
 
 ---
 

@@ -354,11 +354,21 @@ export function getPluginSource(id) {
   return readPluginSource(id)
 }
 
+/** 复选框等多选字段的值是数组；Vue 的深层响应式代理不能被 postMessage 结构化克隆，先转成纯数据 */
+function clonePluginOptions(options) {
+  if (!options || typeof options !== 'object') return {}
+  try {
+    return JSON.parse(JSON.stringify(options))
+  } catch {
+    return { ...options }
+  }
+}
+
 /** 传给插件的纯数据；调色板让插件不必自己维护 § 颜色表 */
 export function buildPluginInput(plugin, text, options) {
   return {
     text: String(text ?? ''),
-    options: { ...options },
+    options: clonePluginOptions(options),
     palette: [...colorsStandard, ...colorsMaterial].map(color => ({
       code: color.code,
       hex: color.color,

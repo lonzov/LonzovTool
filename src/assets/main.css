@@ -576,13 +576,15 @@ button {
   color: var(--destructive-foreground);
 }
 
-/* ===== Naive 内部元素的胶囊圆角 =====
-   开关的轨道/滑块与轮播指示点，半径是 50% 或 9999px，恰好落在
-   「2 × radius == 短边」的临界点上 —— 不加回退，平滑曲率会把形状挤垮。
+/* ===== Naive 内部元素的胶囊/圆形圆角 =====
+   开关的轨道/滑块、轮播指示点与 Radio 选择点（含内部选中点），半径是 50% 或 9999px，
+   恰好落在「2 × radius == 短边」的临界点上 —— 不加回退，平滑曲率会把形状挤垮。
    这些元素在 Naive 内部，模板上够不到，只能在这里统一兜底。 */
 .n-switch__rail,
 .n-switch__button,
-.n-carousel__dot {
+.n-carousel__dot,
+.n-radio__dot,
+.n-radio__dot::before {
   corner-shape: round;
 }
 

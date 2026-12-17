@@ -9,6 +9,8 @@
  * 旧键只读兼容，写入统一走新格式；清理时两种格式一起删。
  */
 
+import { normalizeCheckboxSelection } from './pluginRuntime.js'
+
 export const PLUGIN_STORAGE_PREFIX = 'plugins-'
 const PLUGIN_STORAGE_V2_PREFIX = `${PLUGIN_STORAGE_PREFIX}v2-`
 export const PLUGIN_STORAGE_MAX_VALUE_BYTES = 32 * 1024
@@ -79,6 +81,13 @@ function splitStoredKey(storedKey) {
 function normalizeFieldValue(field, value) {
   if (!field) return undefined
   if (field.type === 'switch') return typeof value === 'boolean' ? value : undefined
+  if (field.type === 'checkbox') {
+    if (field.multiple === true) {
+      return Array.isArray(value) ? normalizeCheckboxSelection(field, value) : undefined
+    }
+    if (value === null) return null
+    return (field.options || []).some(option => option.value === value) ? value : undefined
+  }
   if (field.type === 'number') {
     const number = Number(value)
     return Number.isFinite(number) ? number : undefined

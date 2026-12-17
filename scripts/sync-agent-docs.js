@@ -35,7 +35,7 @@ const PAGES = [
     sitePath: '/docs/plugin-dev/parameters',
     source: join(DOCS_DIR, 'plugin-dev/parameters.md'),
     title: '参数',
-    description: '参数表单、六种控件与 input.options 的取值规则。',
+    description: '参数表单、七种控件与 input.options 的取值规则。',
   },
   {
     file: 'rawtext.md',

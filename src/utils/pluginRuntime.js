@@ -54,7 +54,8 @@ const LICENSE_VALUES = new Set(PLUGIN_LICENSES.map(item => item.value))
 const ID_RE = /^[a-z0-9][a-z0-9._-]{1,63}$/i
 const VERSION_RE = /^\d{1,4}(\.\d{1,4}){0,3}$/
 const FIELD_KEY_RE = /^[A-Za-z_][\w.-]{0,31}$/
-const FIELD_TYPES = new Set(['text', 'textarea', 'number', 'color', 'select', 'switch'])
+const FIELD_TYPES = new Set(['text', 'textarea', 'number', 'color', 'select', 'switch', 'checkbox'])
+const CHECKBOX_STYLES = new Set(['check', 'circle', 'rounded'])
 const MAX_FIELDS = 50
 const MAX_SELECT_OPTIONS = 100
 const MAX_NAME_LENGTH = 80
@@ -128,12 +129,100 @@ function normalizeFields(raw) {
           : { label, value: option }
       })
     }
+    if (type === 'checkbox') {
+      normalizeCheckboxField(field, key, normalized)
+    }
     if (type === 'number') {
       if (field.min !== undefined && Number.isFinite(Number(field.min))) normalized.min = Number(field.min)
       if (field.max !== undefined && Number.isFinite(Number(field.max))) normalized.max = Number(field.max)
     }
     return normalized
   })
+}
+
+function isChoiceScalar(value) {
+  return typeof value === 'string'
+    || typeof value === 'boolean'
+    || (typeof value === 'number' && Number.isFinite(value))
+}
+
+function readCheckboxBound(field, key, name) {
+  if (field[name] === undefined || field[name] === null) return undefined
+  if (typeof field[name] !== 'number' || !Number.isInteger(field[name])) {
+    throw new Error(`参数 ${key} 的 ${name} 必须是整数`)
+  }
+  return field[name]
+}
+
+/**
+ * 选择控件（checkbox）：对号勾选、圆形（Radio 外观）、圆角矩形（Radio Button 外观）。
+ * 三种样式都支持单选与多选，`multiple` 缺省为 false（单选）。
+ */
+function normalizeCheckboxField(field, key, normalized) {
+  const rawStyle = field.style
+  const style = rawStyle === undefined || rawStyle === null || rawStyle === '' ? 'check' : rawStyle
+  if (!CHECKBOX_STYLES.has(style)) {
+    throw new Error(`参数 ${key} 的 style 必须是 check、circle 或 rounded`)
+  }
+  if (field.multiple !== undefined && typeof field.multiple !== 'boolean') {
+    throw new Error(`参数 ${key} 的 multiple 必须是布尔值`)
+  }
+  const multiple = field.multiple === undefined ? false : field.multiple
+  const options = Array.isArray(field.options) ? field.options : []
+  if (!options.length) throw new Error(`参数 ${key} 是选择控件但没有 options`)
+  if (options.length > MAX_SELECT_OPTIONS) {
+    throw new Error(`参数 ${key} 的选项过多（上限 ${MAX_SELECT_OPTIONS} 个）`)
+  }
+  const seenValues = new Set()
+  normalized.options = options.map(option => {
+    const isObject = option !== null && typeof option === 'object' && !Array.isArray(option)
+    const value = isObject ? option.value : option
+    if (!isChoiceScalar(value)) {
+      throw new Error(`参数 ${key} 的选项 value 只能是字符串、数字或布尔值`)
+    }
+    if (seenValues.has(value)) {
+      throw new Error(`参数 ${key} 的选项 value 不能重复：${String(value)}`)
+    }
+    seenValues.add(value)
+    const labelSource = isObject ? (option.label ?? value) : option
+    const optionLabel = String(labelSource ?? '').trim()
+    if (optionLabel.length > MAX_OPTION_LABEL_LENGTH) {
+      throw new Error(`参数 ${key} 的选项 label 不能超过 ${MAX_OPTION_LABEL_LENGTH} 个字符`)
+    }
+    const normalizedOption = { label: optionLabel, value }
+    if (isObject && option.exclusive !== undefined) {
+      if (typeof option.exclusive !== 'boolean') {
+        throw new Error(`参数 ${key} 的选项 exclusive 必须是布尔值`)
+      }
+      if (option.exclusive) normalizedOption.exclusive = true
+    }
+    return normalizedOption
+  })
+
+  const minValue = readCheckboxBound(field, key, 'min')
+  const maxValue = readCheckboxBound(field, key, 'max')
+  let min
+  let max
+  if (multiple) {
+    min = minValue === undefined ? 0 : minValue
+    max = maxValue === undefined ? options.length : maxValue
+    if (min < 0 || min > options.length) {
+      throw new Error(`参数 ${key} 的 min 必须在 0 到 ${options.length} 之间`)
+    }
+    if (max < 1 || max > options.length) {
+      throw new Error(`参数 ${key} 的 max 必须在 1 到 ${options.length} 之间`)
+    }
+    if (min > max) throw new Error(`参数 ${key} 的 min 不能大于 max`)
+  } else {
+    min = minValue === undefined ? 0 : minValue
+    max = maxValue === undefined ? 1 : maxValue
+    if (min !== 0 && min !== 1) throw new Error(`参数 ${key} 的 min 只能是 0 或 1`)
+    if (max !== 1) throw new Error(`参数 ${key} 的 max 只能是 1`)
+  }
+  normalized.style = style
+  normalized.multiple = multiple
+  normalized.min = min
+  normalized.max = max
 }
 
 function normalizeArchivePath(value, label) {
@@ -256,11 +345,54 @@ export function buildDefaultOptions(fields) {
     } else if (field.type === 'select') {
       const hasDefault = field.options.some(option => option.value === field.default)
       options[field.key] = hasDefault ? field.default : field.options[0].value
+    } else if (field.type === 'checkbox') {
+      options[field.key] = normalizeCheckboxSelection(field, field.default)
     } else {
       options[field.key] = field.default ?? ''
     }
   }
   return options
+}
+
+/**
+ * 把任意来源（default / 持久化）的选择值收口为合法形态：
+ * 单选返回选项 value 或 null，多选返回选项 value 数组。
+ * 多选只保留存在于 options 的值并去重；选了互斥项时只留第一个互斥项；超过上限时截断。
+ */
+export function normalizeCheckboxSelection(field, raw) {
+  const options = Array.isArray(field?.options) ? field.options : []
+  const findOption = value => options.find(option => option.value === value)
+  if (field?.multiple !== true) {
+    if (raw === null || raw === undefined || typeof raw === 'object') return null
+    return findOption(raw) ? raw : null
+  }
+  const picked = []
+  for (const value of Array.isArray(raw) ? raw : []) {
+    if (!findOption(value) || picked.includes(value)) continue
+    picked.push(value)
+  }
+  const exclusive = picked.find(value => findOption(value)?.exclusive === true)
+  if (exclusive !== undefined) return [exclusive]
+  const limit = Number.isInteger(field.max) ? field.max : options.length
+  return picked.slice(0, Math.max(0, limit))
+}
+
+/** 选择控件的数量校验；返回空串表示当前选择满足 min/max。 */
+export function checkboxSelectionError(field, value) {
+  if (!field || field.type !== 'checkbox') return ''
+  let count
+  if (field.multiple === true) {
+    count = Array.isArray(value) ? value.length : 0
+  } else {
+    count = value === null || value === undefined ? 0 : 1
+  }
+  const min = Number.isInteger(field.min) ? field.min : 0
+  const max = Number.isInteger(field.max)
+    ? field.max
+    : (field.multiple === true ? (Array.isArray(field.options) ? field.options.length : 0) : 1)
+  if (count < min) return `至少选择 ${min} 项`
+  if (count > max) return `最多选择 ${max} 项`
+  return ''
 }
 
 /**
