@@ -399,31 +399,26 @@ onUnmounted(() => {
 }
 
 .md-content :where(h1) {
-  margin-block-start: var(--typeset-flow, 1.25em);
   font-size: 1.75em;
   line-height: 1.3;
 }
 
 .md-content :where(h2) {
-  margin-block-start: calc(var(--typeset-flow, 1.25em) * 1.4);
   font-size: 1.25em;
   line-height: 1.4;
 }
 
 .md-content :where(h3) {
-  margin-block-start: var(--typeset-flow, 1.25em);
   font-size: 1.125em;
   line-height: 1.45;
 }
 
 .md-content :where(h4) {
-  margin-block-start: var(--typeset-flow, 1.25em);
   font-size: 1em;
   line-height: 1.5;
 }
 
 .md-content :where(h5) {
-  margin-block-start: calc(var(--typeset-flow, 1.25em) / 0.875);
   color: var(--typeset-muted);
   font-size: 0.875em;
   font-weight: 500;
@@ -431,7 +426,6 @@ onUnmounted(() => {
 }
 
 .md-content :where(h6) {
-  margin-block-start: calc(var(--typeset-flow, 1.25em) / 0.8125);
   color: var(--typeset-muted);
   font-size: 0.8125em;
   font-weight: 500;
@@ -447,6 +441,17 @@ onUnmounted(() => {
 /* 标题接管下方的间距：紧跟在标题后的块用固定 1em，不再叠加 flow */
 .md-content :where(h1 + *, h2 + *, h3 + *, h4 + *, h5 + *, h6 + *) {
   margin-block-start: 1em;
+}
+
+/* 标题段前距只分两档：H3 及以上 32px、H4 及以下 21px。
+   不按标题自身字号用 em 推导（大字标题会得到更大的段前距），也不写成 flow 倍数，
+   保证各档标题的段前节奏固定。放在 h*+* 之后：连续两个标题时仍按标题自己的档位。 */
+.md-content :where(h1, h2, h3) {
+  margin-block-start: 32px;
+}
+
+.md-content :where(h4, h5, h6) {
+  margin-block-start: 21px;
 }
 
 /* ===== 链接下划线 =====
@@ -607,10 +612,6 @@ onUnmounted(() => {
   border-block-start: 1px solid var(--typeset-rule);
   margin-block: calc(var(--typeset-flow, 1.25em) * 2.4) 0;
   transition: border-color 0.4s ease;
-}
-
-.md-content :where(hr + h1, hr + h2, hr + h3, hr + h4) {
-  margin-block-start: var(--typeset-flow, 1.25em);
 }
 
 /* ===== 标注块 =====

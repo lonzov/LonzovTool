@@ -38,7 +38,6 @@ onMounted(load)
 /* 更新日志把每个版本写成 h3（更新弹窗也按 h3 抽取版本段落），
    在正文里当分节标题用，因此单独抬高一级，避免与正文挤在同一层级。 */
 .changelog :deep(.md-content h3) {
-  margin-block-start: calc(var(--typeset-flow, 1.25em) * 2);
   font-size: 1.4em;
   line-height: 1.35;
 }
