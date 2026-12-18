@@ -1570,6 +1570,7 @@ onMounted(async () => {
   cursor: pointer;
   text-decoration: underline;
   text-underline-offset: 2px;
+  transition: color 0.2s ease;
 }
 
 .method-recovery:hover {
@@ -1698,7 +1699,6 @@ html[data-motion='reduced'] .auth-swap-leave-active {
   gap: 10px;
 }
 </style>
-
 
 
 

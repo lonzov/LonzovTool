@@ -1217,6 +1217,7 @@ async function remove(card) {
   text-decoration: none;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition: color 0.2s ease;
 }
 
 .cell-sub:hover {

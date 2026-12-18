@@ -9,13 +9,17 @@ let currentX = 0
 let currentY = 0
 let rafId = null
 const subscribers = new Set()
-let listenerCount = 0
-// 监听器是否已挂上。放模块级而不是 useMouseGlow() 的闭包里：本模块有三个调用方，
-// 各记一份时，后订阅的那个实例自己没挂过监听器，取消订阅会提前 return，计数永远回不到 0
+// 元素型高光：由 tick 统一批量读写，订阅回调接口留给需要自行取值的旧调用方
+const glowTargets = new Set()
+// 监听器是否已挂上。放模块级而不是 useMouseGlow() 的闭包里：本模块有多个调用方，
+// 各记一份时，后订阅的那个实例自己没挂过监听器，取消订阅会提前 return，监听器永远摘不掉
 let listenersAttached = false
 
 // 平滑系数：越小越丝滑但越迟钝，越大越跟手但越生硬
 const LERP_FACTOR = 0.15
+
+// 鼠标距元素中心小于「元素对角线 × 该倍数」时点亮高光
+const DEFAULT_THRESHOLD_MULTIPLIER = 1.8
 
 // 触控状态：区分鼠标（一直跟随）与移动端触控（手指离开即消失）
 let touchActive = false
@@ -45,8 +49,77 @@ export function setGlowEnabled(value) {
   } catch { /* 隐私模式下写不进去，本次会话仍然生效 */ }
   syncListeners()
   // RAF 停掉后 tick 不再广播，得手动通知一次 (-1, -1) 让订阅方收起高光
-  if (!value) {
-    for (const cb of subscribers) cb(-1, -1)
+  if (!value) clearGlow()
+}
+
+/** 收起全部高光：订阅方收到清除信号，已注册元素摘掉 glow-active */
+function clearGlow() {
+  for (const cb of subscribers) cb(-1, -1)
+  for (const target of glowTargets) {
+    if (!target.active) continue
+    target.active = false
+    target.lastX = null
+    target.lastY = null
+    target.el.classList.remove('glow-active')
+  }
+}
+
+/**
+ * 批量刷新已注册元素的高光。
+ * 先把所有 rect 与距离判断读完，再统一写 CSS 变量和 class：
+ * 逐个元素边读边写时，每次写后的下一次读都可能触发强制布局计算。
+ */
+function applyGlowTargets() {
+  if (glowTargets.size === 0) return
+
+  const mouseX = currentX
+  const mouseY = currentY
+  const viewportWidth = window.innerWidth
+  const viewportHeight = window.innerHeight
+
+  for (const target of glowTargets) {
+    const rect = target.el.getBoundingClientRect()
+    // 完全滚出视口的元素不可能被看见，跳过距离计算；若之前点亮过，写阶段会摘掉状态
+    const inViewport =
+      rect.bottom >= 0 && rect.top <= viewportHeight && rect.right >= 0 && rect.left <= viewportWidth
+    if (!inViewport) {
+      target.nextActive = false
+      continue
+    }
+    const x = mouseX - rect.left
+    const y = mouseY - rect.top
+    const centerX = rect.width / 2
+    const centerY = rect.height / 2
+    const dist = Math.sqrt((x - centerX) ** 2 + (y - centerY) ** 2)
+    const threshold = Math.sqrt(rect.width ** 2 + rect.height ** 2) * target.thresholdMultiplier
+    target.nextActive = dist < threshold
+    if (target.nextActive) {
+      target.nextX = x
+      target.nextY = y
+    }
+  }
+
+  for (const target of glowTargets) {
+    const el = target.el
+    if (!target.nextActive) {
+      if (target.active) {
+        el.classList.remove('glow-active')
+        target.active = false
+        target.lastX = null
+        target.lastY = null
+      }
+      continue
+    }
+    if (target.lastX !== target.nextX || target.lastY !== target.nextY) {
+      el.style.setProperty('--mouse-x', `${target.nextX}px`)
+      el.style.setProperty('--mouse-y', `${target.nextY}px`)
+      target.lastX = target.nextX
+      target.lastY = target.nextY
+    }
+    if (!target.active) {
+      el.classList.add('glow-active')
+      target.active = true
+    }
   }
 }
 
@@ -64,6 +137,7 @@ function tick() {
     rafId = requestAnimationFrame(tick)
   }
 
+  applyGlowTargets()
   for (const cb of subscribers) {
     cb(currentX, currentY)
   }
@@ -114,9 +188,7 @@ function onTouchEnd() {
   currentX = targetX
   currentY = targetY
   // 通知订阅者隐藏高光（(-1, -1) 为清除信号）
-  for (const cb of subscribers) {
-    cb(-1, -1)
-  }
+  clearGlow()
   // 延迟重置标记以忽略触控后的模拟 mousemove
   touchEndTimer = setTimeout(() => { touchJustEnded = false }, 500)
 }
@@ -144,9 +216,9 @@ function detachListeners() {
   }
 }
 
-// 开关与订阅数任一决定监听器去留，两者都可能单独变化
+// 开关与高光消费者（订阅回调 / 注册元素）数量任一决定监听器去留，两者都可能单独变化
 function syncListeners() {
-  if (glowEnabled.value && listenerCount > 0) attachListeners()
+  if (glowEnabled.value && (subscribers.size > 0 || glowTargets.size > 0)) attachListeners()
   else detachListeners()
 }
 
@@ -183,24 +255,61 @@ export function applyGlow(el, mouseX, mouseY, options = {}) {
   }
 }
 
+/**
+ * 注册元素型跟随高光，返回取消注册函数。
+ * 与 subscribe(callback) + applyGlow 的区别：注册后由 tick 统一批量读取 rect、批量写样式，
+ * 适合同屏多卡片的场景；订阅回调接口保留给需要自行批量取值的旧调用方。
+ * @param {HTMLElement} el - 目标元素（需 position: relative，并挂载 .glow-border 类）
+ * @param {Object} [options]
+ * @param {number} [options.thresholdMultiplier] - 距离阈值倍数（元素对角线长度 * 此值）
+ * @returns {() => void} 取消注册函数（幂等）
+ */
+export function registerGlow(el, options = {}) {
+  if (!el || typeof window === 'undefined') return () => {}
+  const target = {
+    el,
+    thresholdMultiplier: options.thresholdMultiplier ?? DEFAULT_THRESHOLD_MULTIPLIER,
+    nextActive: false,
+    nextX: 0,
+    nextY: 0,
+    active: false,
+    lastX: null,
+    lastY: null,
+  }
+  glowTargets.add(target)
+  syncListeners()
+  return () => {
+    if (!glowTargets.delete(target)) return
+    el.classList.remove('glow-active')
+    target.active = false
+    target.lastX = null
+    target.lastY = null
+    syncListeners()
+  }
+}
+
 export function useMouseGlow() {
   if (import.meta.env.SSR) {
-    return { glowEnabled, setGlowEnabled, subscribe: () => {}, unsubscribe: () => {} }
+    return {
+      glowEnabled,
+      setGlowEnabled,
+      subscribe: () => {},
+      unsubscribe: () => {},
+      registerGlow: () => () => {},
+    }
   }
 
   function subscribe(callback) {
     if (subscribers.has(callback)) return
     subscribers.add(callback)
-    listenerCount++
     syncListeners()
   }
 
   function unsubscribe(callback) {
     if (!subscribers.has(callback)) return
     subscribers.delete(callback)
-    listenerCount--
     syncListeners()
   }
 
-  return { glowEnabled, setGlowEnabled, subscribe, unsubscribe }
+  return { glowEnabled, setGlowEnabled, subscribe, unsubscribe, registerGlow }
 }

@@ -1505,6 +1505,7 @@ html[data-motion='reduced'] .hero-cta {
   font-size: clamp(.92rem, 1.2vw, 1.02rem);
   margin-top: 4px;
   max-width: 54ch;
+  transition: color .3s var(--ease);
 }
 
 .feat li:hover {

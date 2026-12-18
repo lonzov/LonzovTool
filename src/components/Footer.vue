@@ -380,6 +380,7 @@ export default {
 .footer-list a {
   color: inherit;
   text-decoration: none;
+  transition: color 0.3s ease;
 }
 
 .footer-list a:hover {

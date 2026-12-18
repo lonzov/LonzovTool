@@ -710,6 +710,7 @@ onMounted(load)
   font-size: 0.78rem;
   line-height: 1.4;
   cursor: pointer;
+  transition: color 0.2s ease;
 }
 
 .task-toggle:hover {

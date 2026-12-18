@@ -779,6 +779,7 @@ async function submitPlugin(plugin) {
   text-decoration: underline;
   text-underline-offset: 2px;
   cursor: pointer;
+  transition: color 0.2s ease;
 }
 .plugin-link:hover { color: var(--muted-foreground); }
 

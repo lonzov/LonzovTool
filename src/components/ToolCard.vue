@@ -1,5 +1,5 @@
 <script>
-import { h, ref, onMounted, onUnmounted, Transition } from 'vue'
+import { h, ref, Transition } from 'vue'
 import { useRouter } from 'vue-router'
 import { NHighlight, NIcon } from 'naive-ui'
 import { Star24Filled } from '@vicons/fluent'
@@ -7,7 +7,7 @@ import { getToolIcon } from '../config/categoryIcons'
 import { useWorkspace, externalTabPath } from '../composables/useWorkspace.js'
 import { useWorkspaceSettings } from '../composables/useWorkspaceSettings.js'
 import { attachThemeParams } from '../composables/useUrlTheme.js'
-import { useMouseGlow, applyGlow } from '../composables/useMouseGlow.js'
+import { useMouseGlow } from '../composables/useMouseGlow.js'
 import { useLocalStats } from '../composables/useLocalStats.js'
 import { favoriteKeyOf, useFavorites } from '../composables/useFavorites.js'
 import { openCardContextMenu } from '../composables/useCardContextMenu.js'
@@ -62,7 +62,7 @@ export default {
   setup() {
     const router = useRouter()
     const { openTab } = useWorkspace()
-    const { subscribe: subGlow, unsubscribe: unsubGlow } = useMouseGlow()
+    const { registerGlow } = useMouseGlow()
     const { countNavClick } = useLocalStats()
     const { isFavorite } = useFavorites()
 
@@ -71,40 +71,36 @@ export default {
     const isLoading = ref(false)
     const isInViewport = ref(false)
     const retryCount = ref(0)
-    const retryTimer = ref(null)
     const imgKey = ref(0)
 
-    // 监听视口状态
-    const checkViewport = (callback) => {
-      const rect = callback().getBoundingClientRect()
-      const viewportHeight = window.innerHeight
-      // 视口内 + 视口下方一行（假设卡片高度约 86px）
-      const threshold = viewportHeight + 86
+    // 高光注册由 composable 统一批量刷新；KeepAlive 失活与卸载时都要注销，
+    // 避免离开首页后仍每帧计算卡片位置。根节点会在 div / a 之间切换，换节点时也要迁移。
+    let glowActive = false
+    let glowCleanup = null
+    let glowEl = null
 
-      isInViewport.value = rect.top < threshold
+    const detachGlow = () => {
+      glowActive = false
+      if (glowCleanup) glowCleanup()
+      glowCleanup = null
+      glowEl = null
     }
 
-    onMounted(() => {
-      // 初始检查视口
-      const check = () => {
-        const el = document.getElementById(`logo-container-${Date.now()}`)
-        if (el) {
-          const rect = el.getBoundingClientRect()
-          const viewportHeight = window.innerHeight
-          const threshold = viewportHeight + 86
-          isInViewport.value = rect.top < threshold
-        }
-      }
-      check()
-      window.addEventListener('scroll', check, { passive: true })
-      window.addEventListener('resize', check)
-    })
+    const attachGlow = (el) => {
+      glowActive = true
+      if (!el || el === glowEl) return
+      if (glowCleanup) glowCleanup()
+      glowEl = el
+      glowCleanup = registerGlow(el)
+    }
 
-    onUnmounted(() => {
-      window.removeEventListener('scroll', checkViewport)
-      window.removeEventListener('resize', checkViewport)
-      if (retryTimer.value) clearTimeout(retryTimer.value)
-    })
+    // 失活期间 IntersectionObserver 等仍会触发重渲染，updated 里不能把已注销的目标重新挂上
+    const refreshGlow = (el) => {
+      if (!glowActive || !el || el === glowEl) return
+      if (glowCleanup) glowCleanup()
+      glowEl = el
+      glowCleanup = registerGlow(el)
+    }
 
     return {
       imageError,
@@ -115,8 +111,9 @@ export default {
       imgKey,
       openTab,
       router,
-      subGlow,
-      unsubGlow,
+      attachGlow,
+      refreshGlow,
+      detachGlow,
       isFavorite,
       countNavClick,
     }
@@ -142,14 +139,24 @@ export default {
   mounted() {
     this.initIntersectionObserver()
     this.checkViewport()
-    this.subGlow(this.handleGlow)
+    this.attachGlow(this.$el)
+  },
+  activated() {
+    this.attachGlow(this.$el)
+  },
+  deactivated() {
+    this.detachGlow()
+  },
+  updated() {
+    // link 在空 / 非空之间变化时根节点会在 <div> 与 <a> 之间切换，高光目标要跟到新节点
+    this.refreshGlow(this.$el)
   },
   beforeUnmount() {
     if (this.observer) {
       this.observer.disconnect()
     }
     if (this.retryTimer) clearTimeout(this.retryTimer)
-    this.unsubGlow(this.handleGlow)
+    this.detachGlow()
   },
   methods: {
     initIntersectionObserver() {
@@ -218,9 +225,6 @@ export default {
         this.isLoading = false
         this.retryCount = 0
       }
-    },
-    handleGlow(mouseX, mouseY) {
-      applyGlow(this.$el, mouseX, mouseY)
     },
     openMenu(x, y) {
       const rect = this.$el.getBoundingClientRect()
@@ -588,23 +592,41 @@ export default {
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  transition: all 0.3s ease;
-  box-shadow: 0 0 0 transparent;
+  transition: transform 0.3s ease;
   transform: translateY(-1px);
   min-height: 86px;
   -webkit-tap-highlight-color: transparent;
   -webkit-touch-callout: none;
   user-select: none;
   position: relative;
+  /* 悬停叠层用负 z-index 垫在内容下方，隔离后不会落到页面背景后面 */
+  isolation: isolate;
   text-decoration: none;
   color: inherit;
 }
 
-.tool-card:hover {
+/* 悬停底色与阴影放在伪元素上只过渡 opacity：hover 时只动画化 transform，避免每帧重绘背景与阴影。
+   伪元素与卡片同尺寸、同描边、同圆角，保证观感与原先把 background / box-shadow 直接写在卡片上一致。 */
+.tool-card::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border: 1px solid var(--border);
+  border-radius: inherit;
   background: var(--muted);
-  border-color: var(--border);
-  transform: translateY(-4px);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15);
+  opacity: 0;
+  pointer-events: none;
+  z-index: -1;
+  transition: opacity 0.3s ease;
+}
+
+.tool-card:hover {
+  transform: translateY(-4px);
+}
+
+.tool-card:hover::after {
+  opacity: 1;
 }
 
 /* 图标 logo 与图片 logo 共用这个容器。

@@ -599,6 +599,7 @@ export default {
           ></div>
           <NScrollbar
             ref="sidebarScrollbar"
+            class="app-scrollbar"
             :style="{ flex: 1, minHeight: 0 }"
             @scroll="handleSidebarScroll"
           >
@@ -646,7 +647,7 @@ export default {
         </NLayoutSider>
 
         <NLayoutContent style="height: 100%; background: var(--background)">
-          <NScrollbar ref="desktopScrollbar" :style="{ height: '100%' }">
+          <NScrollbar ref="desktopScrollbar" class="app-scrollbar" :style="{ height: '100%' }">
             <div style="padding: 12px 24px 24px; scrollMarginTop: 56px">
               <div style="max-width: 1200px; margin: 0 auto">
                 <!-- 非官方站点红色横幅：置于主内容区域顶部，不可关闭（no-close） -->
@@ -903,6 +904,14 @@ export default {
   --shell-content-height: calc(100dvh - 92px);
 }
 
+/* NScrollbar 的滚动内容层原本是透明的，页面底色只铺在外层 NLayoutContent 上。
+   Chromium 的 LCD 文字合成策略不会为这种透明滚动内容建立独立滚动层，悬停滑轨每次滚动
+   更新 top/height 时会带动整块内容重绘。把底色铺到内容层，让主内容与侧栏各自进入
+   合成滚动层，视觉不变，滚动时只重绘滑轨自身。 */
+.app-scrollbar .n-scrollbar-content {
+  background-color: var(--background);
+}
+
 /* ===== 非官方站点横幅（样式参考 index.html 中的 .loading-timeout-banner）===== */
 .unofficial-domain-banner {
   background: var(--destructive);
@@ -1110,4 +1119,3 @@ export default {
   animation: page-leave 0.3s ease !important;
 }
 </style>
-

@@ -578,6 +578,7 @@ function removeFilterTag(tag) {
 .dc-crumb-link {
   color: var(--muted-foreground);
   text-decoration: none;
+  transition: color 0.2s ease;
 }
 
 .dc-crumb-link:hover {

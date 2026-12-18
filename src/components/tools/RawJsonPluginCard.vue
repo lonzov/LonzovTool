@@ -506,6 +506,7 @@ const marketAriaLabel = computed(() => {
   cursor: pointer;
   text-decoration: underline;
   text-underline-offset: 2px;
+  transition: color 0.2s ease;
 }
 .plugin-changelog-link:hover { color: var(--muted-foreground); }
 

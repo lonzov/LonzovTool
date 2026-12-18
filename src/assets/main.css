@@ -29,38 +29,22 @@ button {
   text-autospace: normal;
 }
 
-/* ===== 全站颜色过渡 =====
-   深浅色切换时的缓动。时长与曲线走 token，改一处即可全站生效。 */
-body,
-button,
-input,
-select,
-textarea,
-a,
-img,
-svg,
-path,
-circle,
-rect,
-div,
-span,
-p,
-h1,
-h2,
-h3,
-h4,
-h5,
-h6,
-ul,
-ol,
-li {
-  transition:
-    background-color var(--duration-theme) var(--ease-theme),
-    color var(--duration-theme) var(--ease-theme),
-    border-color var(--duration-theme) var(--ease-theme),
-    box-shadow var(--duration-theme) var(--ease-theme),
-    fill var(--duration-theme) var(--ease-theme),
-    stroke var(--duration-theme) var(--ease-theme);
+/* ===== 主题切换 =====
+   用 View Transitions 截取旧/新页面快照并交给合成器交叉淡入淡出，整页只产生首尾两次快照绘制；
+   元素自身的颜色过渡不再常驻，交互反馈由各组件按需声明。 */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: var(--duration-theme);
+  animation-timing-function: var(--ease-theme);
+}
+
+/* 主题更新与新旧快照截取期间必须关掉元素自身的 transition：
+   否则新快照会捕获到颜色过渡的起始态，截取后真实 DOM 还会继续逐帧重绘。 */
+html.theme-switching,
+html.theme-switching *,
+html.theme-switching *::before,
+html.theme-switching *::after {
+  transition: none !important;
 }
 
 /* ===== 减少动态效果 =====
@@ -135,12 +119,6 @@ html[data-motion='reduced'] .app-modal-blur {
 
 .notify-template-menu {
   z-index: 2400 !important;
-}
-
-/* ===== 页面动画的过渡类（仅用于覆盖全局 transition） ===== */
-.page-enter-active,
-.page-leave-active {
-  transition: none !important;
 }
 
 /* 禁用移动端触摸高亮和按钮涟漪效果 */
