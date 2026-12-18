@@ -318,57 +318,59 @@ onMounted(async () => {
       </div>
       <Transition name="collapse">
         <div v-show="!collapsed" class="card-body">
-          <div class="setting-row">
-            <div class="setting-info">
-              <span class="setting-title">启用飞书通知</span>
-              <p class="setting-desc">关闭后不再发送飞书告警，也不会发送新投稿、反馈和摘要通知</p>
+          <div class="card-body-inner">
+            <div class="setting-row">
+              <div class="setting-info">
+                <span class="setting-title">启用飞书通知</span>
+                <p class="setting-desc">关闭后不再发送飞书告警，也不会发送新投稿、反馈和摘要通知</p>
+              </div>
+              <div class="setting-control">
+                <NSwitch
+                  :value="form.enabled"
+                  :loading="loading"
+                  @update:value="onToggle"
+                />
+              </div>
             </div>
-            <div class="setting-control">
-              <NSwitch
-                :value="form.enabled"
-                :loading="loading"
-                @update:value="onToggle"
-              />
+            <div class="setting-row setting-row--limit">
+              <div class="setting-info">
+                <span class="setting-title">同类告警上限</span>
+                <p class="setting-desc">同一类告警在每个周期内最多发送的条数；相同内容不会重复占用额度</p>
+              </div>
+              <div class="setting-control setting-control--limit">
+                <NSelect
+                  :value="form.windowSeconds"
+                  :options="PERIOD_OPTIONS"
+                  :disabled="loading"
+                  class="period-select"
+                  @update:value="onPeriodChange"
+                />
+                <NInputNumber
+                  :value="form.limit"
+                  :min="1"
+                  :max="1000"
+                  :disabled="loading"
+                  @update:value="onLimitChange"
+                />
+                <span class="limit-unit">条</span>
+              </div>
             </div>
-          </div>
-          <div class="setting-row setting-row--limit">
-            <div class="setting-info">
-              <span class="setting-title">同类告警上限</span>
-              <p class="setting-desc">同一类告警在每个周期内最多发送的条数；相同内容不会重复占用额度</p>
-            </div>
-            <div class="setting-control setting-control--limit">
-              <NSelect
-                :value="form.windowSeconds"
-                :options="PERIOD_OPTIONS"
-                :disabled="loading"
-                class="period-select"
-                @update:value="onPeriodChange"
-              />
-              <NInputNumber
-                :value="form.limit"
-                :min="1"
-                :max="1000"
-                :disabled="loading"
-                @update:value="onLimitChange"
-              />
-              <span class="limit-unit">条</span>
-            </div>
-          </div>
-          <div class="setting-row">
-            <div class="setting-info">
-              <span class="setting-title">测试发送</span>
-              <p class="setting-desc">使用当前配置发送一条测试消息，每 5 分钟最多成功发送 3 次</p>
-            </div>
-            <div class="setting-control">
-              <AppButton
-                variant="outline"
-                size="sm"
-                :loading="testing"
-                :disabled="testing || saving || loading"
-                @click="testSend"
-              >
-                发送测试
-              </AppButton>
+            <div class="setting-row">
+              <div class="setting-info">
+                <span class="setting-title">测试发送</span>
+                <p class="setting-desc">使用当前配置发送一条测试消息，每 5 分钟最多成功发送 3 次</p>
+              </div>
+              <div class="setting-control">
+                <AppButton
+                  variant="outline"
+                  size="sm"
+                  :loading="testing"
+                  :disabled="testing || saving || loading"
+                  @click="testSend"
+                >
+                  发送测试
+                </AppButton>
+              </div>
             </div>
           </div>
         </div>
@@ -399,39 +401,41 @@ onMounted(async () => {
       </div>
       <Transition name="collapse">
         <div v-show="!pendingCollapsed" class="card-body">
-          <div class="setting-row">
-            <div class="setting-info">
-              <span class="setting-title">推送方式</span>
-              <p class="setting-desc">控制新投稿和新反馈的飞书提醒方式</p>
+          <div class="card-body-inner">
+            <div class="setting-row">
+              <div class="setting-info">
+                <span class="setting-title">推送方式</span>
+                <p class="setting-desc">控制新投稿和新反馈的飞书提醒方式</p>
+              </div>
+              <div class="setting-control">
+                <NSelect
+                  :value="pendingForm.mode"
+                  :options="MODE_OPTIONS"
+                  :disabled="pendingLoading || pendingSaving"
+                  class="mode-select"
+                  @update:value="onModeChange"
+                />
+              </div>
             </div>
-            <div class="setting-control">
-              <NSelect
-                :value="pendingForm.mode"
-                :options="MODE_OPTIONS"
-                :disabled="pendingLoading || pendingSaving"
-                class="mode-select"
-                @update:value="onModeChange"
-              />
-            </div>
-          </div>
-          <div
-            class="setting-row setting-row--digest"
-            :class="{ 'setting-row--inactive': pendingForm.mode !== 'digest' }"
-          >
-            <div class="setting-info">
-              <span class="setting-title">摘要周期</span>
-              <p class="setting-desc">仅摘要推送时生效，没有待处理内容时不推送</p>
-            </div>
-            <div class="setting-control">
-              <NInputNumber
-                :value="pendingForm.digestHours"
-                :min="1"
-                :max="24"
-                :disabled="pendingLoading || pendingSaving || pendingForm.mode !== 'digest'"
-                class="digest-input"
-                @update:value="onDigestHoursChange"
-              />
-              <span class="limit-unit">小时</span>
+            <div
+              class="setting-row setting-row--digest"
+              :class="{ 'setting-row--inactive': pendingForm.mode !== 'digest' }"
+            >
+              <div class="setting-info">
+                <span class="setting-title">摘要周期</span>
+                <p class="setting-desc">仅摘要推送时生效，没有待处理内容时不推送</p>
+              </div>
+              <div class="setting-control">
+                <NInputNumber
+                  :value="pendingForm.digestHours"
+                  :min="1"
+                  :max="24"
+                  :disabled="pendingLoading || pendingSaving || pendingForm.mode !== 'digest'"
+                  class="digest-input"
+                  @update:value="onDigestHoursChange"
+                />
+                <span class="limit-unit">小时</span>
+              </div>
             </div>
           </div>
         </div>
@@ -462,24 +466,26 @@ onMounted(async () => {
       </div>
       <Transition name="collapse">
         <div v-show="!analyticsCollapsed" class="card-body">
-          <div class="setting-row setting-row--url">
-            <div class="setting-info">
-              <span class="setting-title">Umami 分享链接</span>
-              <p class="setting-desc">
-                概览页与推广位共用这个链接；留空则隐藏所有统计入口。
-                <template v-if="analyticsSaving">保存中…</template>
-              </p>
-            </div>
-            <div class="setting-control setting-control--url">
-              <NInput
-                :value="analyticsForm.shareUrl"
-                :disabled="analyticsLoading"
-                maxlength="512"
-                placeholder="https://imamu.lonzov.top/share/..."
-                @update:value="onAnalyticsInput"
-                @blur="saveAnalyticsNow(analyticsForm.shareUrl)"
-                @keydown.enter.prevent="saveAnalyticsNow(analyticsForm.shareUrl)"
-              />
+          <div class="card-body-inner">
+            <div class="setting-row setting-row--url">
+              <div class="setting-info">
+                <span class="setting-title">Umami 分享链接</span>
+                <p class="setting-desc">
+                  概览页与推广位共用这个链接；留空则隐藏所有统计入口。
+                  <template v-if="analyticsSaving">保存中…</template>
+                </p>
+              </div>
+              <div class="setting-control setting-control--url">
+                <NInput
+                  :value="analyticsForm.shareUrl"
+                  :disabled="analyticsLoading"
+                  maxlength="512"
+                  placeholder="https://imamu.lonzov.top/share/..."
+                  @update:value="onAnalyticsInput"
+                  @blur="saveAnalyticsNow(analyticsForm.shareUrl)"
+                  @keydown.enter.prevent="saveAnalyticsNow(analyticsForm.shareUrl)"
+                />
+              </div>
             </div>
           </div>
         </div>
@@ -498,6 +504,7 @@ onMounted(async () => {
   padding-top: 15px;
   padding-bottom: 15px;
   overflow: hidden;
+  contain: layout paint;
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);
   background: var(--card);
@@ -558,25 +565,37 @@ onMounted(async () => {
 }
 
 .card-body {
+  display: grid;
+  grid-template-rows: 1fr;
+  overflow: hidden;
+}
+
+.card-body-inner {
+  min-height: 0;
   overflow: hidden;
 }
 
 .collapse-enter-active,
 .collapse-leave-active {
-  transition: max-height 0.3s ease, opacity 0.25s ease;
+  transition: grid-template-rows 0.3s ease, opacity 0.25s ease;
   overflow: hidden;
 }
 
 .collapse-enter-from,
 .collapse-leave-to {
-  max-height: 0;
+  grid-template-rows: 0fr !important;
   opacity: 0;
 }
 
 .collapse-enter-to,
 .collapse-leave-from {
-  max-height: 500px;
+  grid-template-rows: 1fr;
   opacity: 1;
+}
+
+html[data-motion='reduced'] .collapse-enter-active,
+html[data-motion='reduced'] .collapse-leave-active {
+  transition: none !important;
 }
 
 .setting-row {

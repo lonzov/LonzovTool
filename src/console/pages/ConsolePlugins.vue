@@ -1492,8 +1492,8 @@ onBeforeUnmount(() => {
             <p v-if="editRestored && editOpen" class="inline-hint">
               已恢复上次未提交的编辑，通过时会一并生效。
             </p>
-            <NCollapseTransition :show="editOpen">
-              <div class="review-edit-body">
+            <Transition name="review-edit-reveal">
+              <div v-if="editOpen" class="review-edit-body">
                 <div class="review-edit-grid">
                   <label class="review-edit-field">
                     <span class="review-edit-label">名称</span>
@@ -1601,7 +1601,7 @@ onBeforeUnmount(() => {
                   </AppButton>
                 </div>
               </div>
-            </NCollapseTransition>
+            </Transition>
           </section>
 
           <p v-if="hasEdits && detail.status === 'pending'" class="inline-hint review-edit-hint">
@@ -2260,6 +2260,22 @@ onBeforeUnmount(() => {
 
 .review-edit-hint {
   margin: 0;
+}
+
+.review-edit-reveal-enter-active,
+.review-edit-reveal-leave-active {
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+.review-edit-reveal-enter-from,
+.review-edit-reveal-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
+html[data-motion='reduced'] .review-edit-reveal-enter-active,
+html[data-motion='reduced'] .review-edit-reveal-leave-active {
+  transition: none !important;
 }
 
 @media (max-width: 760px) {

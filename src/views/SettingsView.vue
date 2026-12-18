@@ -230,9 +230,6 @@ function toggleSection(key) {
 }
 
 /* ========== 侧边栏章节（key 即下方各卡片的 id）========== */
-// 折叠过渡时长，与 .collapse-enter-active 的 transition 一致
-const COLLAPSE_DURATION = 320
-
 // 各板块图标：卡片标题直接引用，侧边栏分类栏经 SETTING_SECTIONS 的 icon 字段取用
 const SECTION_ICONS = {
   personalization: PaintBrush24Regular,
@@ -255,14 +252,10 @@ const SETTING_SECTIONS = [
 const rootEl = ref(null)
 
 // 从侧边栏跳到折叠状态的板块时先展开：否则定位到的只是一行标题
-async function expandBeforeScroll(key) {
+function expandBeforeScroll(key) {
   const section = SETTING_SECTIONS.find((item) => item.key === key)
   if (!section?.collapseKey || !collapsedSections.value[section.collapseKey]) return
   toggleSection(section.collapseKey)
-  if (!reduceMotion.value) {
-    // 等高度过渡走完再交给滚动，否则目标元素还在被撑开
-    await new Promise((resolve) => setTimeout(resolve, COLLAPSE_DURATION))
-  }
 }
 
 usePageOutline(rootEl, () => SETTING_SECTIONS.map(({ key, label, icon }) => ({ key, label, icon })), {
@@ -753,77 +746,79 @@ const embedCloseActions = [
         </div>
         <Transition name="collapse">
           <div v-show="!collapsedSections.personalization" class="card-body">
-            <div class="setting-row">
-              <div class="setting-info">
-                <span class="setting-title">主题模式</span>
+            <div class="card-body-inner">
+              <div class="setting-row">
+                <div class="setting-info">
+                  <span class="setting-title">主题模式</span>
+                </div>
+                <div class="setting-control">
+                  <NSelect
+                    v-model:value="themeValue"
+                    :options="themeOptions"
+                    placement="bottom-end"
+                    size="medium"
+                    class="settings-select"
+                  />
+                </div>
               </div>
-              <div class="setting-control">
-                <NSelect
-                  v-model:value="themeValue"
-                  :options="themeOptions"
-                  placement="bottom-end"
-                  size="medium"
-                  class="settings-select"
-                />
+              <div class="setting-row">
+                <div class="setting-info">
+                  <span class="setting-title">同步主题模式到外部网站</span>
+                  <p class="setting-desc">需要目标网站支持相关 URL 参数，否则不生效</p>
+                </div>
+                <div class="setting-control">
+                  <NSelect
+                    v-model:value="urlThemeValue"
+                    :options="URL_THEME_OPTIONS"
+                    placement="bottom-end"
+                    size="medium"
+                    class="settings-select"
+                    :consistent-menu-width="false"
+                    :menu-props="{ class: 'settings-select-menu-wide' }"
+                  />
+                </div>
               </div>
-            </div>
-            <div class="setting-row">
-              <div class="setting-info">
-                <span class="setting-title">同步主题模式到外部网站</span>
-                <p class="setting-desc">需要目标网站支持相关 URL 参数，否则不生效</p>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <span class="setting-title">边缘高光效果</span>
+                  <p class="setting-desc">元素边缘跟随鼠标移动的高光效果</p>
+                </div>
+                <div class="setting-control">
+                  <NSwitch
+                    :value="glowEnabled"
+                    @update:value="onGlowToggle"
+                    class="settings-switch"
+                  />
+                </div>
               </div>
-              <div class="setting-control">
-                <NSelect
-                  v-model:value="urlThemeValue"
-                  :options="URL_THEME_OPTIONS"
-                  placement="bottom-end"
-                  size="medium"
-                  class="settings-select"
-                  :consistent-menu-width="false"
-                  :menu-props="{ class: 'settings-select-menu-wide' }"
-                />
+              <div class="setting-row">
+                <div class="setting-info">
+                  <span class="setting-title">减少动态效果</span>
+                  <p class="setting-desc">砍掉切页、弹窗出入场等大面积动效，提升性能</p>
+                </div>
+                <div class="setting-control">
+                  <NSwitch
+                    :value="reduceMotion"
+                    @update:value="onReduceMotionToggle"
+                    class="settings-switch"
+                  />
+                </div>
               </div>
-            </div>
-            <div class="setting-row">
-              <div class="setting-info">
-                <span class="setting-title">边缘高光效果</span>
-                <p class="setting-desc">元素边缘跟随鼠标移动的高光效果</p>
-              </div>
-              <div class="setting-control">
-                <NSwitch
-                  :value="glowEnabled"
-                  @update:value="onGlowToggle"
-                  class="settings-switch"
-                />
-              </div>
-            </div>
-            <div class="setting-row">
-              <div class="setting-info">
-                <span class="setting-title">减少动态效果</span>
-                <p class="setting-desc">砍掉切页、弹窗出入场等大面积动效，提升性能</p>
-              </div>
-              <div class="setting-control">
-                <NSwitch
-                  :value="reduceMotion"
-                  @update:value="onReduceMotionToggle"
-                  class="settings-switch"
-                />
-              </div>
-            </div>
-            <div class="setting-row">
-              <div class="setting-info">
-                <span class="setting-title">侧边栏菜单排序</span>
-                <p class="setting-desc">调整各入口的先后顺序，以及哪些折叠进「更多」</p>
-              </div>
-              <div class="setting-control">
-                <AppButton
-                  variant="outline"
-                  size="md"
-                  letter-spacing="wider"
-                  @click="sidebarLayoutDrawer = true"
-                >
-                  调整
-                </AppButton>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <span class="setting-title">侧边栏菜单排序</span>
+                  <p class="setting-desc">调整各入口的先后顺序，以及哪些折叠进「更多」</p>
+                </div>
+                <div class="setting-control">
+                  <AppButton
+                    variant="outline"
+                    size="md"
+                    letter-spacing="wider"
+                    @click="sidebarLayoutDrawer = true"
+                  >
+                    调整
+                  </AppButton>
+                </div>
               </div>
             </div>
           </div>
@@ -850,52 +845,54 @@ const embedCloseActions = [
         </div>
         <Transition name="collapse">
           <div v-show="!collapsedSections.workspace" class="card-body">
-            <div class="setting-row">
-              <div class="setting-info">
-                <span class="setting-title">标签页长按拖拽时长</span>
-                <p class="setting-desc">长按标签页多久后可以拖动，默认 700 ms</p>
+            <div class="card-body-inner">
+              <div class="setting-row">
+                <div class="setting-info">
+                  <span class="setting-title">标签页长按拖拽时长</span>
+                  <p class="setting-desc">长按标签页多久后可以拖动，默认 700 ms</p>
+                </div>
+                <div class="setting-control setting-control--drag-delay">
+                  <span class="drag-delay-input-wrap">
+                    <input
+                      type="text"
+                      inputmode="numeric"
+                      class="drag-delay-input"
+                      :value="dragDelayInput"
+                      placeholder="700"
+                      @input="onDragDelayInput($event.target.value)"
+                      @blur="onDragDelayBlur"
+                    />
+                    <span class="drag-delay-unit">ms</span>
+                  </span>
+                </div>
               </div>
-              <div class="setting-control setting-control--drag-delay">
-                <span class="drag-delay-input-wrap">
-                  <input
-                    type="text"
-                    inputmode="numeric"
-                    class="drag-delay-input"
-                    :value="dragDelayInput"
-                    placeholder="700"
-                    @input="onDragDelayInput($event.target.value)"
-                    @blur="onDragDelayBlur"
+              <div class="setting-row">
+                <div class="setting-info">
+                  <span class="setting-title">在工作站内打开外部网页</span>
+                  <p class="setting-desc">开启后，点击站外卡片直接在工作站里查看网页；关闭则照旧在浏览器新标签页打开</p>
+                </div>
+                <div class="setting-control">
+                  <NSwitch
+                    :value="embedEnabled"
+                    @update:value="onEmbedToggle"
+                    class="settings-switch"
                   />
-                  <span class="drag-delay-unit">ms</span>
-                </span>
+                </div>
               </div>
-            </div>
-            <div class="setting-row">
-              <div class="setting-info">
-                <span class="setting-title">在工作站内打开外部网页</span>
-                <p class="setting-desc">开启后，点击站外卡片直接在工作站里查看网页；关闭则照旧在浏览器新标签页打开</p>
-              </div>
-              <div class="setting-control">
-                <NSwitch
-                  :value="embedEnabled"
-                  @update:value="onEmbedToggle"
-                  class="settings-switch"
-                />
-              </div>
-            </div>
-            <div class="setting-row">
-              <div class="setting-info">
-                <span class="setting-title">深色模式下压暗外部网页</span>
-                <p class="setting-desc">将工作站内的外部网页统一调暗（部分浏览器可能不支持颜色反转）</p>
-              </div>
-              <div class="setting-control">
-                <NSelect
-                  v-model:value="maskValue"
-                  :options="IFRAME_MASK_OPTIONS"
-                  placement="bottom-end"
-                  size="medium"
-                  class="settings-select"
-                />
+              <div class="setting-row">
+                <div class="setting-info">
+                  <span class="setting-title">深色模式下压暗外部网页</span>
+                  <p class="setting-desc">将工作站内的外部网页统一调暗（部分浏览器可能不支持颜色反转）</p>
+                </div>
+                <div class="setting-control">
+                  <NSelect
+                    v-model:value="maskValue"
+                    :options="IFRAME_MASK_OPTIONS"
+                    placement="bottom-end"
+                    size="medium"
+                    class="settings-select"
+                  />
+                </div>
               </div>
             </div>
           </div>
@@ -922,66 +919,68 @@ const embedCloseActions = [
         </div>
         <Transition name="collapse">
           <div v-show="!collapsedSections.cache" class="card-body">
-            <div class="setting-row">
-              <div class="setting-info">
-                <span class="setting-title">检查更新</span>
+            <div class="card-body-inner">
+              <div class="setting-row">
+                <div class="setting-info">
+                  <span class="setting-title">检查更新</span>
+                </div>
+                <div class="setting-control">
+                  <AppButton
+                    variant="outline"
+                    size="md"
+                    letter-spacing="wider"
+                    @click="handleCheckUpdate"
+                  >
+                    检查
+                  </AppButton>
+                </div>
               </div>
-              <div class="setting-control">
-                <AppButton
-                  variant="outline"
-                  size="md"
-                  letter-spacing="wider"
-                  @click="handleCheckUpdate"
-                >
-                  检查
-                </AppButton>
+              <a
+                class="setting-row setting-row--link"
+                href="/changelog/"
+                @click.prevent="router.push('/changelog/')"
+              >
+                <div class="setting-info">
+                  <span class="setting-title">更新日志</span>
+                  <p class="setting-desc">查看每个版本的新增、优化与修复内容</p>
+                </div>
+                <div class="setting-control">
+                  <NIcon :component="Open16Filled" :size="14" class="doc-link-icon" />
+                </div>
+              </a>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <span class="setting-title">重置版本缓存</span>
+                  <p class="setting-desc">无法更新时可尝试重置</p>
+                </div>
+                <div class="setting-control">
+                  <AppButton
+                    variant="outline"
+                    tone="danger"
+                    size="md"
+                    letter-spacing="wider"
+                    @click="handleResetVersionCache"
+                  >
+                    重置
+                  </AppButton>
+                </div>
               </div>
-            </div>
-            <a
-              class="setting-row setting-row--link"
-              href="/changelog/"
-              @click.prevent="router.push('/changelog/')"
-            >
-              <div class="setting-info">
-                <span class="setting-title">更新日志</span>
-                <p class="setting-desc">查看每个版本的新增、优化与修复内容</p>
-              </div>
-              <div class="setting-control">
-                <NIcon :component="Open16Filled" :size="14" class="doc-link-icon" />
-              </div>
-            </a>
-            <div class="setting-row">
-              <div class="setting-info">
-                <span class="setting-title">重置版本缓存</span>
-                <p class="setting-desc">无法更新时可尝试重置</p>
-              </div>
-              <div class="setting-control">
-                <AppButton
-                  variant="outline"
-                  tone="danger"
-                  size="md"
-                  letter-spacing="wider"
-                  @click="handleResetVersionCache"
-                >
-                  重置
-                </AppButton>
-              </div>
-            </div>
-            <div class="setting-row">
-              <div class="setting-info">
-                <span class="setting-title">清理资源缓存</span>
-                <p class="setting-desc">清理所有资源缓存释放空间，下次加载会变慢</p>
-              </div>
-              <div class="setting-control">
-                <AppButton
-                  variant="outline"
-                  tone="danger"
-                  size="md"
-                  letter-spacing="wider"
-                  @click="handleClearResourceCache"
-                >
-                  清理
-                </AppButton>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <span class="setting-title">清理资源缓存</span>
+                  <p class="setting-desc">清理所有资源缓存释放空间，下次加载会变慢</p>
+                </div>
+                <div class="setting-control">
+                  <AppButton
+                    variant="outline"
+                    tone="danger"
+                    size="md"
+                    letter-spacing="wider"
+                    @click="handleClearResourceCache"
+                  >
+                    清理
+                  </AppButton>
+                </div>
               </div>
             </div>
           </div>
@@ -1008,35 +1007,37 @@ const embedCloseActions = [
         </div>
         <Transition name="collapse">
           <div v-show="!collapsedSections.config" class="card-body">
-            <div
-              v-for="(scope, key) in CONFIG_SCOPES"
-              :key="key"
-              class="setting-row"
-            >
-              <div class="setting-info">
-                <span class="setting-title">{{ scope.label }}</span>
-                <p class="setting-desc">{{ scope.desc }}</p>
-              </div>
-              <div class="setting-control">
-                <div class="config-actions">
-                  <AppButton
-                    variant="outline"
-                    size="md"
-                    icon-only
-                    label="导入"
-                    :icon="ArrowDownload16Regular"
-                    @click="handleImport(key)"
-                  />
-                  <AppButton
-                    variant="outline"
-                    size="md"
-                    icon-only
-                    label="导出"
-                    :icon="ArrowExportUp24Filled"
-                    @click="handleExport(key)"
-                  />
+            <div class="card-body-inner">
+              <div
+                v-for="(scope, key) in CONFIG_SCOPES"
+                :key="key"
+                class="setting-row"
+              >
+                <div class="setting-info">
+                  <span class="setting-title">{{ scope.label }}</span>
+                  <p class="setting-desc">{{ scope.desc }}</p>
                 </div>
-              </div>
+                <div class="setting-control">
+                  <div class="config-actions">
+                    <AppButton
+                      variant="outline"
+                      size="md"
+                      icon-only
+                      label="导入"
+                      :icon="ArrowDownload16Regular"
+                      @click="handleImport(key)"
+                    />
+                    <AppButton
+                      variant="outline"
+                      size="md"
+                      icon-only
+                      label="导出"
+                      :icon="ArrowExportUp24Filled"
+                      @click="handleExport(key)"
+                    />
+                  </div>
+                </div>
+            </div>
             </div>
           </div>
         </Transition>
@@ -1062,21 +1063,23 @@ const embedCloseActions = [
         </div>
         <Transition name="collapse">
           <div v-show="!collapsedSections.docs" class="card-body">
-            <a
-              v-for="doc in DOC_LINKS"
-              :key="doc.path"
-              class="setting-row setting-row--link setting-row--compact"
-              :href="doc.path"
-              @click.prevent="router.push(doc.path)"
-            >
-              <div class="setting-info">
-                <span class="setting-title">{{ doc.label }}</span>
-                <p v-if="doc.desc" class="setting-desc">{{ doc.desc }}</p>
-              </div>
-              <div class="setting-control">
-                <NIcon :component="Open16Filled" :size="14" class="doc-link-icon" />
-              </div>
-            </a>
+            <div class="card-body-inner">
+              <a
+                v-for="doc in DOC_LINKS"
+                :key="doc.path"
+                class="setting-row setting-row--link setting-row--compact"
+                :href="doc.path"
+                @click.prevent="router.push(doc.path)"
+              >
+                <div class="setting-info">
+                  <span class="setting-title">{{ doc.label }}</span>
+                  <p v-if="doc.desc" class="setting-desc">{{ doc.desc }}</p>
+                </div>
+                <div class="setting-control">
+                  <NIcon :component="Open16Filled" :size="14" class="doc-link-icon" />
+                </div>
+              </a>
+            </div>
           </div>
         </Transition>
       </div>
@@ -1243,6 +1246,7 @@ const embedCloseActions = [
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);
   overflow: hidden;
+  contain: layout paint;
   padding-top: 15px;
   padding-bottom: 15px;
   transition: background-color 0.4s ease, border-color 0.4s ease;
@@ -1328,14 +1332,23 @@ const embedCloseActions = [
 }
 
 /* ========== 卡片内容区 ========== */
+/* 用网格行 0fr↔1fr 跟随真实内容高度，避免 max-height 魔法数与长内容截断 */
 .card-body {
+  display: grid;
+  grid-template-rows: 1fr;
+  overflow: hidden;
+}
+
+.card-body-inner {
+  min-width: 0;
+  min-height: 0;
   overflow: hidden;
 }
 
 /* ========== 折叠过渡动画 ========== */
 .collapse-enter-active,
 .collapse-leave-active {
-  transition: max-height 0.3s ease, opacity 0.25s ease;
+  transition: grid-template-rows 0.3s ease, opacity 0.25s ease;
   overflow: hidden;
 }
 
@@ -1347,13 +1360,13 @@ html[data-motion='reduced'] .collapse-leave-active {
 
 .collapse-enter-from,
 .collapse-leave-to {
-  max-height: 0 !important;
+  grid-template-rows: 0fr !important;
   opacity: 0;
 }
 
 .collapse-enter-to,
 .collapse-leave-from {
-  max-height: 500px; /* 足够大的值，实际高度由内容决定 */
+  grid-template-rows: 1fr;
   opacity: 1;
 }
 

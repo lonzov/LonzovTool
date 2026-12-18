@@ -11,6 +11,8 @@ const READ_SIGNATURE_KEY = 'notice_last_read_signature'
 
 const PAD_Y = 16 // 顶栏纵向 padding 合计，用于按内容反推容器高度
 const PANEL_DURATION = 300 // 展开/收起高度动画时长(ms)
+const PANEL_FADE_MS = 200 // 面板文字淡入淡出时长(ms)
+const LINK_GAP = 18 // 顶栏内容行尾的外链小图标占位宽度
 
 export default {
   name: 'NoticeBar',
@@ -26,10 +28,11 @@ export default {
       currentIndex: 0,
       timer: null,
       isAnimating: false,
-      headHeight: 44, // 顶栏高度（含纵向 padding），动画驱动
+      headHeight: 36, // 当前公告的顶栏高度（含纵向 padding）
+      noticeHeights: [], // 按当前宽度缓存的各公告顶栏高度
       expanded: false,
       isVisible: true,
-      isMeasuring: false,
+      resizeFrame: 0,
       readMaxId: 0, // localStorage 已读记录
       readSignature: '', // 已读时的公告内容签名
       triggerWidth: 38, // 触发器宽度 = 公告栏单行高度，mounted 后测量校准
@@ -93,9 +96,14 @@ export default {
 
     // 测量初始高度并启动
     nextTick(() => {
-      this.measureHead()
+      this.measureNoticeHeights()
       // 触发器宽度 = 公告栏单行高度（含上下边框）
       this.triggerWidth = this.controlHeight() + PAD_Y + 2
+      const holder = document.getElementById('notice-text-wrap')
+      if (holder && typeof ResizeObserver !== 'undefined') {
+        this.holderObserver = new ResizeObserver(() => this.scheduleMeasure())
+        this.holderObserver.observe(holder)
+      }
     })
     if (this.hasMore) this.reschedule()
 
@@ -128,12 +136,33 @@ export default {
       }
     }
     document.addEventListener('keydown', this.onKeydown)
+
+    // 浮层展开时，点击公告栏与面板之外的任意区域（含两者之间的空隙）即收起
+    this.onOutsidePointerDown = (e) => {
+      if (!this.expanded || e.button !== 0) return
+      const bar = this.$refs.bar
+      const panel = this.$refs.panel
+      if ((bar && bar.contains(e.target)) || (panel && panel.contains(e.target))) return
+      this.collapse()
+    }
+    document.addEventListener('pointerdown', this.onOutsidePointerDown, true)
+  },
+  activated() {
+    nextTick(() => {
+      this.measureNoticeHeights()
+      this.updateListFade()
+    })
   },
   beforeUnmount() {
     this.clearSchedulers()
     if (this.observer) this.observer.disconnect()
+    if (this.holderObserver) this.holderObserver.disconnect()
+    if (this.resizeFrame) cancelAnimationFrame(this.resizeFrame)
     window.removeEventListener('resize', this.onResize)
     if (this.onKeydown) document.removeEventListener('keydown', this.onKeydown)
+    if (this.onOutsidePointerDown) {
+      document.removeEventListener('pointerdown', this.onOutsidePointerDown, true)
+    }
   },
   methods: {
     // ---------- 数据更新 ----------
@@ -141,6 +170,10 @@ export default {
       if (!Array.isArray(list)) return
       this.notices = [...list].sort((a, b) => a.priority - b.priority)
       if (this.currentIndex >= this.notices.length) this.currentIndex = 0
+      this.$nextTick(() => {
+        this.measureNoticeHeights()
+        this.updateListFade()
+      })
       this.reschedule()
     },
 
@@ -166,13 +199,11 @@ export default {
         }, 320)
       })
     },
-    // 切换到指定公告：先测出目标内容所需顶栏高度，再更新索引（高度动画与文字过渡同步）
+    // 高度取缓存的当前公告值，轮播直接切换公告栏高度，下方内容随之让位
     switchTo(index, done) {
-      const n = this.notices[index]
-      if (!n) return
-      const headH = this.measureText(n.content, n.link)
-      this.headHeight = headH
+      if (!this.notices[index]) return
       this.currentIndex = index
+      this.headHeight = this.noticeHeights[index] ?? this.headHeight
       if (done) done()
     },
 
@@ -200,53 +231,86 @@ export default {
       el.style.borderBottomWidth = ''
       el.style.overflow = ''
       el.style.transition = ''
+      const content = el.querySelector('.notice-list')
+      if (content) {
+        content.style.opacity = ''
+        content.style.transition = ''
+      }
+      el.classList.remove('is-animating')
     },
-    // 展开：height 0 → 内容高度，上下边框 0 → 1px
+    // 主题切换期间全站 transition 会被临时禁用，取消或超时也要收口，避免面板停在中间态
+    waitPanelTransition(el, done) {
+      let settled = false
+      const finish = () => {
+        if (settled) return
+        settled = true
+        el.removeEventListener('transitionend', onEnd)
+        el.removeEventListener('transitioncancel', onEnd)
+        clearTimeout(timer)
+        done()
+      }
+      const onEnd = (e) => {
+        if (e.target !== el) return
+        if (e.type === 'transitioncancel' || e.propertyName === 'height') finish()
+      }
+      const timer = setTimeout(finish, PANEL_DURATION + 100)
+      el.addEventListener('transitionend', onEnd)
+      el.addEventListener('transitioncancel', onEnd)
+    },
+    // 展开：height 0 → 内容高度，上下边框 0 → 1px，文字同步淡入
     onPanelEnter(el, done) {
-      const target = el.offsetHeight
-      el.style.height = '0px'
-      el.style.borderTopWidth = '0px'
-      el.style.borderBottomWidth = '0px'
-      el.style.overflow = 'hidden'
-      void el.offsetHeight
       if (this.reduceMotion) {
         this.resetPanel(el)
         done()
         return
       }
+      const content = el.querySelector('.notice-list')
+      const target = el.offsetHeight
+      el.classList.add('is-animating')
+      if (content) {
+        content.style.transition = 'none'
+        content.style.opacity = '0'
+      }
+      el.style.height = '0px'
+      el.style.borderTopWidth = '0px'
+      el.style.borderBottomWidth = '0px'
+      el.style.overflow = 'hidden'
+      void el.offsetHeight
       el.style.transition = this.panelTransition()
       el.style.height = target + 'px'
       el.style.borderTopWidth = '1px'
       el.style.borderBottomWidth = '1px'
-      el.addEventListener('transitionend', function handler(e) {
-        if (e.target !== el || e.propertyName !== 'height') return
-        el.removeEventListener('transitionend', handler)
-        done()
-      })
+      if (content) {
+        content.style.transition = `opacity ${PANEL_FADE_MS}ms ease`
+        content.style.opacity = '1'
+      }
+      this.waitPanelTransition(el, done)
     },
     // 展开动画结束：恢复 auto 高度（响应式跟随），再测列表渐隐
     onPanelAfterEnter(el) {
       this.resetPanel(el)
       this.updateListFade()
     },
-    // 收起：当前高度 → 0，上下边框 → 0，结束后 Vue 自动销毁 DOM
+    // 收起：当前高度 → 0，上下边框 → 0，文字同步淡出，结束后 Vue 自动销毁 DOM
     onPanelLeave(el, done) {
-      el.style.height = el.offsetHeight + 'px'
-      el.style.overflow = 'hidden'
-      void el.offsetHeight
       if (this.reduceMotion) {
         done()
         return
       }
+      const content = el.querySelector('.notice-list')
+      el.classList.add('is-animating')
+      el.style.height = el.offsetHeight + 'px'
+      el.style.overflow = 'hidden'
+      void el.offsetHeight
       el.style.transition = this.panelTransition()
+      if (content) {
+        content.style.transition = `opacity ${PANEL_FADE_MS}ms ease`
+        content.style.opacity = '0'
+      }
       el.style.height = '0px'
       el.style.borderTopWidth = '0px'
       el.style.borderBottomWidth = '0px'
-      el.addEventListener('transitionend', function handler(e) {
-        if (e.target !== el || e.propertyName !== 'height') return
-        el.removeEventListener('transitionend', handler)
-        done()
-      })
+      this.waitPanelTransition(el, done)
     },
 
     // ---------- 点击行为 ----------
@@ -282,8 +346,15 @@ export default {
 
     // ---------- 高度测量 ----------
     onResize() {
-      this.measureHead()
-      this.updateListFade()
+      this.scheduleMeasure()
+    },
+    scheduleMeasure() {
+      if (this.resizeFrame) return
+      this.resizeFrame = requestAnimationFrame(() => {
+        this.resizeFrame = 0
+        this.measureNoticeHeights()
+        this.updateListFade()
+      })
     },
     // 单行内容基准高度：取图标高度（与单行文本、日期同高），避免顶栏裁掉内容
     controlHeight() {
@@ -291,37 +362,30 @@ export default {
       if (icon && icon.offsetHeight) return icon.offsetHeight
       return 20
     },
-    // 当前内容高度：读取真实渲染的文本元素（其换行宽度与布局一致）
-    measureHead() {
-      if (this.isMeasuring) return
-      this.isMeasuring = true
-      nextTick(() => {
-        // 量块级 .notice-item 的高度：内联 span 跨多行时 offsetHeight 只回单行高
-        const textEl = document.getElementById('notice-content-text')
-        const itemEl = textEl ? textEl.parentElement : null
-        const textH = itemEl ? itemEl.offsetHeight : 0
-        this.headHeight = Math.max(textH, this.controlHeight()) + PAD_Y
-        this.isMeasuring = false
-        this.updateListFade()
-      })
-    },
-    // 用隐藏元素按"当前文本可用宽度"测量任意内容的行高，得到目标顶栏高度
-    measureText(content, hasLink) {
+    // 按当前宽度的可用文本宽度一次量出全部公告的行高并缓存，切换时直接取当前公告的高度
+    measureNoticeHeights() {
       const holder = document.getElementById('notice-text-wrap')
-      const width = (holder && holder.clientWidth) || 320
-      const linkGap = hasLink ? 18 : 0 // 顶栏内容行尾的外链小图标会占位
-      const temp = document.createElement('div')
-      temp.style.cssText = [
-        'position:fixed', 'visibility:hidden', 'pointer-events:none',
-        'top:0', 'left:0',
-        `width:${Math.max(width - linkGap, 80)}px`,
-        'font-size:13px', 'line-height:1.5', 'word-break:break-word', 'white-space:normal',
-      ].join(';')
-      temp.textContent = content || ''
-      document.body.appendChild(temp)
-      const textH = temp.offsetHeight
-      document.body.removeChild(temp)
-      return Math.max(textH, this.controlHeight()) + PAD_Y
+      const width = holder && holder.clientWidth
+      if (!width) return
+      const baseHeight = this.controlHeight()
+      const probe = document.createElement('div')
+      probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;top:0;left:0'
+      const items = this.notices.map((notice) => {
+        const item = document.createElement('div')
+        item.style.cssText = [
+          `width:${Math.max(width - (notice.link ? LINK_GAP : 0), 80)}px`,
+          'font-size:13px', 'line-height:1.5', 'word-break:break-word', 'white-space:normal',
+        ].join(';')
+        item.textContent = notice.content || ''
+        probe.appendChild(item)
+        return item
+      })
+      document.body.appendChild(probe)
+      const heights = items.map((item) => Math.max(item.offsetHeight, baseHeight) + PAD_Y)
+      document.body.removeChild(probe)
+      this.noticeHeights = heights
+      const fallback = baseHeight + PAD_Y
+      this.headHeight = heights[this.currentIndex] ?? heights[0] ?? fallback
     },
     // 列表高度富余（可滚动）时加底部渐隐提示
     updateListFade() {
@@ -368,6 +432,7 @@ export default {
 <template>
   <div class="notice-wrap">
     <div
+      ref="bar"
       id="notice-bar"
       class="notice-bar"
       :class="{ open: expanded }"
@@ -465,7 +530,10 @@ export default {
 </template>
 
 <style scoped>
+/* 高度随公告栏伸缩，下方内容与悬浮面板跟随 */
 .notice-wrap {
+  position: relative;
+  z-index: 20;
   margin: 0 0 24px;
 }
 
@@ -479,7 +547,7 @@ export default {
   transition: background-color 0.4s ease, border-color 0.4s ease;
 }
 
-/* ===== 公告内容区 ===== */
+/* ===== 公告内容区：高度变化带动下方内容平滑让位 ===== */
 .notice-head {
   flex: 1;
   min-width: 0;
@@ -490,6 +558,10 @@ export default {
   font-size: 13px;
   overflow: hidden;
   transition: height 0.32s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+html[data-motion='reduced'] .notice-head {
+  transition: none;
 }
 
 .notice-icon {
@@ -637,14 +709,32 @@ export default {
   pointer-events: none;
 }
 
-/* ===== 展开卡片：独立元素，高度由 JS 过渡驱动，折叠结束销毁 ===== */
+/* ===== 展开卡片：悬浮在公告栏下方，不推动首页内容；高度由 JS 过渡驱动，折叠结束销毁 ===== */
 .notice-panel {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+  z-index: 1;
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-popover);
   overflow: hidden;
   margin-top: 8px;
   transition: background-color 0.4s ease, border-color 0.4s ease;
+}
+
+/* 高度很小时 squircle 圆角会被压扁，动画期间改用同档普通圆角，由浏览器按半高自动收拢 */
+.notice-panel.is-animating {
+  corner-shape: round;
+}
+
+@supports (corner-shape: squircle) {
+  .notice-panel.is-animating {
+    /* 与 tokens 中 squircle 半径放大系数一致，保持 lg 档视觉半径 */
+    border-radius: calc(var(--radius-lg) / 1.75);
+  }
 }
 
 .notice-list {
