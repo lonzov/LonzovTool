@@ -118,6 +118,7 @@ function cancelPreview() {
 function cancelGenerate() {
   generateController?.abort()
   generateController = null
+  generating.value = false
 }
 
 /** 关闭弹窗时两个运行都要中止：生成结果不能在用户取消后继续写回编辑器 */
@@ -199,6 +200,7 @@ function onTextInput() {
 }
 
 function resetForm() {
+  cancelGenerate()
   formText.value = pluginRunText.value
   initOptions()
   previewHtml.value = ''
