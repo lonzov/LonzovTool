@@ -132,7 +132,7 @@ function stripSections(markdown, titles) {
   const out = []
   let skipping = false
   for (const line of lines) {
-    if (/^## /.test(line)) {
+    if (line.startsWith('## ')) {
       skipping = titles.includes(line.trim().replace(/^##\s+/, ''))
     }
     if (!skipping) out.push(line)

@@ -158,13 +158,11 @@ useSidebarSectionProvider('plugin-dev-docs', () => {
         key: 'plugin-dev-quickstart',
         label: '快速开始',
         icon: Rocket24Regular,
-        children: [
-          ...PLUGIN_DEV_DOCS.map(page => ({
+        children: PLUGIN_DEV_DOCS.map(page => ({
             key: page.path,
             label: page.navTitle || page.title,
             icon: page.icon,
           })),
-        ],
       },
       {
         key: PLUGIN_DEV_API_DOC.path,
