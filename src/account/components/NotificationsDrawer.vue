@@ -114,17 +114,6 @@ async function handleClearRead() {
     :body-content-style="{ padding: '0' }"
     @update:show="onShowChange"
   >
-    <template #header-extra>
-        <AppButton
-          variant="text"
-          size="sm"
-          :disabled="loading || unread === 0"
-          @click="markAllRead"
-        >
-          全部已读
-        </AppButton>
-      </template>
-
       <div class="notice-body">
         <p v-if="loading && !items.length" class="notice-state">正在加载…</p>
 
@@ -170,12 +159,25 @@ async function handleClearRead() {
           <AppButton variant="outline" size="sm" :loading="clearing" @click="handleClearRead">
             清空已读
           </AppButton>
+          <AppButton
+            variant="text"
+            size="sm"
+            :class="{ 'notice-readall--idle': unread === 0 }"
+            :disabled="loading"
+            @click="markAllRead"
+          >
+            全部已读
+          </AppButton>
         </div>
       </template>
   </AppDrawer>
 </template>
 
 <style scoped>
+.notice-readall--idle {
+  opacity: var(--app-btn-disabled-opacity);
+}
+
 .notice-body {
   display: flex;
   flex-direction: column;
@@ -329,6 +331,7 @@ async function handleClearRead() {
 .notice-footer {
   display: flex;
   justify-content: flex-start;
+  gap: 8px;
   width: 100%;
 }
 </style>
