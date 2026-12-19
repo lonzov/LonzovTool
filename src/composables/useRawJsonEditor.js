@@ -48,6 +48,8 @@ export const colorsMaterial = [
   { code: 's', color: '#2CBAA8', name: '材料钻石' },
   { code: 't', color: '#21497B', name: '材料青金石' },
   { code: 'u', color: '#9A5CC6', name: '材料紫水晶' },
+  { code: 'v', color: '#EB7114', name: '材料树脂' },
+  { code: 'w', color: '#8CB3FF', name: '多人游戏' },
 ]
 
 export const colorMap = {}

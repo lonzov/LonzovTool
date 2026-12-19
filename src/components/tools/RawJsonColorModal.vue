@@ -47,7 +47,7 @@ async function onCopyColor(code, container) {
 
     <div class="color-section">
       <div class="color-section-header">
-        <span class="color-section-title">材料颜色 (1.16.0+)</span>
+        <span class="color-section-title">材料与扩展颜色</span>
       </div>
       <div class="color-grid">
         <div

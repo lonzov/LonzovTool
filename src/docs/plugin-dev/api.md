@@ -102,7 +102,7 @@ export default {
 | --------- | ------ | ------------------------------------------------------------------------ |
 | `text`    | string | 从编辑器文本元素进入运行弹窗时为该元素文本，否则为空串；不trim，换行保留 |
 | `options` | object | 一定包含 `fields` 的全部 `key`，值为当前表单值                           |
-| `palette` | array  | 27项 `{ code, hex, name }`，见「palette」                                |
+| `palette` | array  | 29项 `{ code, hex, name }`，见「palette」                                |
 | `plugin`  | object | `{ id, version }`                                                        |
 | `storage` | object | `get(key)` / `set(key, value)` / `remove(key)`，见「storage」            |
 
@@ -156,7 +156,7 @@ export default {
 
 ## `palette`
 
-`input.palette` 固定27项：16个标准色 + 11个材料色，形状为 `{ code, hex, name }`。
+`input.palette` 固定29项：16个标准色 + 13个材料色与扩展色，形状为 `{ code, hex, name }`。
 
 | 属性   | 说明                                          |
 | ------ | --------------------------------------------- |
