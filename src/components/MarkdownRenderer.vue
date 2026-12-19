@@ -383,7 +383,7 @@ onUnmounted(() => {
 /* 手机上 16px 页面留白会让正文贴边，再收进一点换取呼吸感 */
 @media (max-width: 767px) {
   .md-reading {
-    padding-inline: 8px;
+    padding-inline: 5px;
   }
 }
 
@@ -907,6 +907,12 @@ onUnmounted(() => {
 .md-content .md-code-pre::-webkit-scrollbar-thumb:hover,
 .md-content .md-table-scroll::-webkit-scrollbar-thumb:hover {
   background: var(--scrollbar-hover);
+}
+
+/* 列表项里的块级内容紧跟上一行文字，沿用正文的 flow 段前距会把行与引用/代码拆开。
+   引用、表格、代码块、标注块统一收成半行；首个子块仍由下面的首尾收敛归零。 */
+.md-content :where(li) > :is(blockquote, table, figure, pre, .md-table-scroll, .md-code, .md-callout):not(:first-child) {
+  margin-block-start: 0.5em;
 }
 
 /* ===== 首尾间距收敛 ===== */
