@@ -79,7 +79,7 @@ src:
       RawJsonLangModal.vue: T显编辑器：语言包管理弹窗（导入/切换/重命名/删除）
       RawJsonSimulatorModal.vue: T显编辑器：预览模拟器弹窗（玩家名/缺失分值/标签/记分板）
       RawJsonPluginDrawer.vue: T显编辑器：插件抽屉（发现/导入/已安装三页，搜索与分类/标签级联筛选、导入文档入口、更新日志弹窗、已安装导出 ZIP）
-      RawJsonPluginCard.vue: T显编辑器：插件卡片（图标/名称/作者版本体积下载量/开源声明/说明/运行或安装/本地导入标记/更新日志/启用开关/更多菜单），市场安装为主操作图标按钮，已安装菜单带操作图标
+      RawJsonPluginCard.vue: T显编辑器：插件卡片（图标/名称/作者版本体积下载量/开源声明/说明/运行或安装/本地导入标记/更新日志/启用开关/更多菜单），市场安装与已安装运行均为右上角操作图标按钮，已安装菜单带操作图标
       RawJsonPluginRunModal.vue: T显编辑器：插件生成弹窗（按清单渲染参数表单 + 实时预览 + 写入元素）
       RawJsonPluginCheckboxField.vue: T显编辑器：插件选择控件（对号勾选/圆形/圆角矩形三种样式，单选/多选、互斥项与数量限制）
       RawJsonPluginSubmitModal.vue: T显编辑器：提交到市场弹窗（登录判定与等级配额提示、清单预填、图标压缩、提交审核）

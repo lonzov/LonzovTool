@@ -164,6 +164,11 @@ function onShowChange(visible) {
   fetchMarket().catch(() => {})
 }
 
+// 程序化打开抽屉不会触发 update:show，这里补拉一次市场，保证本地导入标记与更新提示能及时判断
+watch(showPluginDrawer, (visible) => {
+  if (visible && !marketLoaded.value) fetchMarket().catch(() => {})
+})
+
 watch(pluginTab, (tab) => {
   if (tab === 'discover' && !marketLoaded.value) fetchMarket().catch(() => {})
 })

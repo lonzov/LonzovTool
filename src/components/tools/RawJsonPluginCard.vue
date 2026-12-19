@@ -9,7 +9,7 @@ import {
   Checkmark12Regular,
   Delete24Regular,
   MoreHorizontal20Filled,
-  Play24Regular,
+  Play12Regular,
   PuzzlePiece24Filled,
 } from '@vicons/fluent'
 import AppButton from '../ui/AppButton.vue'
@@ -187,11 +187,8 @@ function menuIcon(component, color) {
   return () => h(NIcon, { component, size: 16, color })
 }
 
-/** 停用的插件不出现在运行列表里，菜单里的「运行」同步置灰 */
 const menuOptions = computed(() => {
-  const options = [
-    { label: '运行', key: 'run', disabled: !props.enabled, icon: menuIcon(Play24Regular) },
-  ]
+  const options = []
   if (props.hasUpdate) {
     options.push({ label: '更新到最新版', key: 'update', icon: menuIcon(ArrowSync24Regular) })
   }
@@ -219,8 +216,7 @@ const menuOptions = computed(() => {
 })
 
 function onMenuSelect(key) {
-  if (key === 'run') emit('run')
-  else if (key === 'update') emit('update')
+  if (key === 'update') emit('update')
   else if (key === 'download') emit('download')
   else if (key === 'submit') emit('submit')
   else if (key === 'remove') emit('remove')
@@ -235,11 +231,19 @@ const marketAriaLabel = computed(() => {
   if (props.marketAction === 'update') return `更新「${props.plugin.name}」到最新版`
   return `安装「${props.plugin.name}」`
 })
+
+/** 停用的插件不参与运行，运行按钮置灰并说明原因 */
+const runLabel = computed(() => (
+  props.enabled ? `运行「${props.plugin.name}」` : `「${props.plugin.name}」已停用，无法运行`
+))
 </script>
 
 <template>
-  <article class="plugin-card" :class="{ 'plugin-card--installed': mode === 'installed' }">
-    <span v-if="mode === 'installed' && localImport" class="plugin-local-badge">本地导入</span>
+  <article
+    class="plugin-card"
+    :class="{ 'plugin-card--installed': mode === 'installed' }"
+  >
+    <span v-if="mode === 'installed' && localImport" class="plugin-local-badge">本地</span>
     <div class="plugin-card-head">
       <span class="plugin-icon">
         <img v-if="safeIcon" :src="safeIcon" alt="" />
@@ -324,6 +328,17 @@ const marketAriaLabel = computed(() => {
         :loading="busy"
         @click="emit('primary')"
       />
+      <AppButton
+        v-else-if="mode === 'installed'"
+        class="plugin-card-action"
+        variant="solid"
+        size="sm"
+        icon-only
+        :icon="Play12Regular"
+        :label="runLabel"
+        :disabled="!enabled"
+        @click="emit('run')"
+      />
     </div>
 
     <div ref="descWrapEl" class="plugin-desc-wrap">
@@ -403,24 +418,43 @@ const marketAriaLabel = computed(() => {
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
+  overflow: hidden;
   transition: border-color 0.2s ease, background-color 0.4s ease;
 }
 .plugin-card:hover { border-color: var(--muted-foreground); }
 
+/* 角标位于卡片的内边距里，不改变卡片布局、不盖住边框；
+   左上角随卡片内圆角裁切，两枚反向圆角把角标熔接进上缘与左缘 */
 .plugin-local-badge {
   position: absolute;
-  top: 8px;
-  right: 10px;
-  padding: 1px 6px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-full);
+  top: 0;
+  left: 0;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  height: 11px;
+  padding: 0 8px;
+  border-bottom-right-radius: calc(var(--radius-xs) * 0.7);
   corner-shape: round;
   background: var(--background);
   font-size: 10px;
-  line-height: 1.5;
-  color: var(--subtle-foreground);
-  transition: color 0.4s ease, border-color 0.4s ease, background-color 0.4s ease;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.05em;
+  color: var(--muted-foreground);
+  pointer-events: none;
+  transition: color 0.4s ease, background-color 0.4s ease;
 }
+.plugin-local-badge::before,
+.plugin-local-badge::after {
+  content: '';
+  position: absolute;
+  width: 3px;
+  height: 3px;
+  background: radial-gradient(circle at 100% 100%, transparent 2.5px, var(--background) 3px);
+}
+.plugin-local-badge::before { top: 0; left: 100%; }
+.plugin-local-badge::after { top: 100%; left: 0; }
 
 .plugin-card-head {
   display: flex;
@@ -428,7 +462,7 @@ const marketAriaLabel = computed(() => {
   gap: 10px;
   min-width: 0;
 }
-/* 安装/更新按钮在发现页与导入页保持同一尺寸与圆角 */
+/* 安装/更新/运行按钮在发现、导入与已安装页保持同一尺寸与圆角 */
 .plugin-card-action {
   width: 25px;
   height: 25px;
