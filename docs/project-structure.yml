@@ -334,12 +334,11 @@ docs:
 examples:
   README.md: 市场示例插件的上架与更新步骤
   hello.world.js: 市场「示例插件」源码，同时作为插件开发文档的起步框架
-.env.example: 环境配置模板，复制为 .env 后填写外部字体路径与游戏字体版本号（.env 不参与 git）
-deploy.config.example.json: 部署配置模板，复制为 deploy.config.json 后填写服务器信息（不参与 git）
+.env.example: 环境配置模板，复制为 .env 后填写外部字体路径、游戏字体版本号与部署配置（.env 不参与 git）
 AGENTS.md: AI 协作规则（核心原则、开发规范、Git 规范、设计规范、接口集成规范），CLAUDE.md 以 @ 导入指向本文件
 LICENSES/: 被译入/内置的第三方代码的许可证全文，按 REUSE 规范以 SPDX 标识符命名；完整 vendored 的库（如 src/vendor/mcfc）许可证随代码放在各自目录内
 scripts:
-  env.js: 构建脚本与 Vite 配置共用：读取根目录 .env 并校验 MC_GAME_FONT_VERSION
+  env.js: 构建/部署脚本与 Vite 配置共用：读取根目录 .env 并校验 MC_GAME_FONT_VERSION
   route-list.js: 共享模块：从路由配置自动提取所有公开页面路径
   generate-seo.js: SEO 文件生成脚本，输出 sitemap.xml 和 robots.txt，并排除控制台、账号中心与开发者页
   reorder-head.js: 构建后脚本：把 unhead 注入的 SEO/社媒 meta 搬到 </title> 之后，避免排在样式与脚本之后
@@ -348,7 +347,7 @@ scripts:
   sync-logos.js: 预构建脚本：把后端 /uploads/logos 同步为 public/uploads/logos，接口不可达时沿用已有文件
   subset-hollow-font.js: 预构建脚本，从 .env 的 HARMONY_FONT_PATH 指向的 HarmonyOS_Sans_SC_Bold.ttf 提取描边文字字形，子集化为 woff2 到 public/fonts/
   sync-agent-docs.js: 预构建脚本，把插件开发文档转换为可直接抓取的 Markdown（public/agent/plugin-dev）并生成 llms.txt
-  deploy.js: 部署脚本，SSH 上传构建产物到服务器并原子替换站点目录（pnpm deploy）
+  deploy.js: 部署脚本，读取 .env 的 DEPLOY_* 配置，SSH 上传构建产物到服务器并原子替换站点目录（pnpm deploy）
   build-glyph-sprites.cjs: 预构建脚本，从 Minecraft 风格字形 PNG 自动检测非空字符并打包为紧凑雪碧图+码点映射与表情短代码 JSON
   build-symbol-font.js: 预构建脚本，调用下面的 .py 生成特殊符号字体，无 Python 时跳过并沿用已有产物
   build-symbol-font.py: 从上面两张字形图生成特殊符号字体 public/fonts/mc-symbols.woff2，供 T显预览做字体回退

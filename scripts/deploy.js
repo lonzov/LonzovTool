@@ -1,13 +1,13 @@
 import { NodeSSH } from 'node-ssh'
 import { existsSync, readFileSync, writeFileSync, unlinkSync, statSync } from 'fs'
-import { join, dirname } from 'path'
+import { join, dirname, resolve } from 'path'
 import { fileURLToPath } from 'url'
 import { execSync } from 'child_process'
 import readline from 'readline'
+import { loadProjectEnv } from './env.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(__dirname, '..')
-const CONFIG_PATH = join(ROOT, 'deploy.config.json')
 const DIST_DIR = join(ROOT, 'dist')
 const ARCHIVE_LOCAL = join(ROOT, 'dist.7z')
 
@@ -59,45 +59,82 @@ function clearLine() {
 
 // ── config ─────────────────────────────────────────────
 
-function loadConfig() {
-  if (!existsSync(CONFIG_PATH)) {
-    console.log('❌ 未找到 deploy.config.json，请复制 deploy.config.example.json 并填写服务器信息')
+function requiredEnv(name) {
+  const value = (process.env[name] || '').trim()
+  if (!value) {
+    console.log(`❌ 缺少 ${name}，请在项目根目录 .env 中配置（模板见 .env.example）`)
     process.exit(1)
   }
-  const raw = readFileSync(CONFIG_PATH, 'utf-8')
-  try {
-    return JSON.parse(raw)
-  } catch {
-    console.log('❌ deploy.config.json 格式错误，请检查 JSON 语法')
+  return value
+}
+
+function optionalEnv(name, fallback = '') {
+  return (process.env[name] || '').trim() || fallback
+}
+
+function envInt(name, fallback) {
+  const raw = (process.env[name] || '').trim()
+  if (!raw) return fallback
+  const value = Number(raw)
+  if (!Number.isInteger(value) || value < 1) {
+    console.log(`❌ ${name} 必须是正整数`)
     process.exit(1)
+  }
+  return value
+}
+
+function envBool(name) {
+  return ['1', 'true', 'yes', 'on'].includes((process.env[name] || '').trim().toLowerCase())
+}
+
+function loadConfig() {
+  loadProjectEnv(ROOT)
+  return {
+    host: requiredEnv('DEPLOY_HOST'),
+    port: envInt('DEPLOY_PORT', 22),
+    username: requiredEnv('DEPLOY_USERNAME'),
+    privateKey: requiredEnv('DEPLOY_PRIVATE_KEY_PATH'),
+    sitePath: requiredEnv('DEPLOY_SITE_PATH'),
+    distName: optionalEnv('DEPLOY_DIST_NAME', 'dist'),
+    archivePath: optionalEnv('DEPLOY_ARCHIVE_PATH'),
+    owner: optionalEnv('DEPLOY_OWNER'),
+    afterCmd: optionalEnv('DEPLOY_AFTER_CMD'),
+    keepArchives: envInt('DEPLOY_KEEP_ARCHIVES', 4),
+    skipConfirm: envBool('DEPLOY_SKIP_CONFIRM'),
+    maxRetries: envInt('DEPLOY_MAX_RETRIES', 3),
   }
 }
 
-function saveConfig(config) {
-  writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2) + '\n', 'utf-8')
+function persistSkipConfirm() {
+  const envPath = join(ROOT, '.env')
+  if (!existsSync(envPath)) return
+  const source = readFileSync(envPath, 'utf-8')
+  const next = /^DEPLOY_SKIP_CONFIRM=.*$/m.test(source)
+    ? source.replace(/^DEPLOY_SKIP_CONFIRM=.*$/m, 'DEPLOY_SKIP_CONFIRM=true')
+    : `${source.replace(/\s*$/, '')}\nDEPLOY_SKIP_CONFIRM=true\n`
+  writeFileSync(envPath, next, 'utf-8')
 }
 
 // ── archive ────────────────────────────────────────────
 
 function find7z() {
-  // 优先用 PATH 里的，否则搜常见路径
+  const configured = (process.env.DEPLOY_7Z_PATH || '').trim()
+  if (configured) {
+    const binary = resolve(ROOT, configured)
+    if (!existsSync(binary)) {
+      console.log(`❌ DEPLOY_7Z_PATH 指向的文件不存在：${binary}`)
+      process.exit(1)
+    }
+    return `"${binary}"`
+  }
+  // 未配置 DEPLOY_7Z_PATH 时回退到 PATH 中的 7z
   try {
     execSync('7z --help', { stdio: 'pipe' })
     return '7z'
   } catch {
-    /* PATH 中找不到，继续搜常见路径 */
+    console.log('❌ 未找到 7z，请在 .env 的 DEPLOY_7Z_PATH 中配置 7-Zip 可执行文件路径')
+    process.exit(1)
   }
-  const candidates = [
-    'C:/Program Files/7-Zip/7z.exe',
-    'C:/Program Files (x86)/7-Zip/7z.exe',
-    '/usr/bin/7z',
-    '/usr/local/bin/7z',
-  ]
-  for (const c of candidates) {
-    if (existsSync(c)) return `"${c}"`
-  }
-  console.log('❌ 未找到 7z，请安装 7-Zip 并添加到 PATH')
-  process.exit(1)
 }
 
 function createArchive() {
@@ -141,7 +178,7 @@ async function confirmDeploy(config) {
       }
       if (a === 'ay') {
         config.skipConfirm = true
-        saveConfig(config)
+        persistSkipConfirm()
         console.log('  已保存，下次不再询问\n')
       }
       if (a === 'y' || a === 'ay') {
@@ -158,7 +195,7 @@ async function confirmDeploy(config) {
 
 async function connectSSH(config) {
   const ssh = new NodeSSH()
-  const privateKey = readFileSync(config.privateKey, 'utf-8')
+  const privateKey = readFileSync(resolve(ROOT, config.privateKey), 'utf-8')
   await ssh.connect({
     host: config.host,
     port: config.port || 22,

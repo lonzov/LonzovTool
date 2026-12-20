@@ -45,7 +45,6 @@ __screenshots__/
 !.env.example
 .claude/
 v2/
-deploy.config.json
 dist.7z
 docs/tmp/
 public/o/
