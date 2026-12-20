@@ -21,12 +21,12 @@
  */
 
 @font-face {
-    font-family: 'Minecraft Seven';
-    src: url("/fonts/unifontdianzhenhei-16.0.04.woff2") format('woff2');
+    font-family: 'MC Game';
+    src: url("/fonts/mc-game-26.71.woff2") format('woff2');
     font-display: swap;
 }
 
-/* 基岩版特殊符号占私有区码点，unifont 点阵黑没有这部分字形，挂到字体链后面兜底 */
+/* 基岩版特殊符号占私有区码点，主文本字体不含这部分字形，挂到字体链后面兜底 */
 @font-face {
     font-family: 'MC Symbols';
     src: url("/fonts/mc-symbols.woff2") format('woff2');
@@ -34,7 +34,10 @@
 }
 
 .mcfc {
-    font-family: "Minecraft Seven", "MC Symbols", sans-serif;
+    font-family: "MC Game", "MC Symbols", sans-serif;
+    letter-spacing: normal;
+    /* 站点全局会给中西文之间自动加间距，预览必须按字体原始步进排版 */
+    text-autospace: no-autospace;
 }
 
 .randomChar {
@@ -42,7 +45,10 @@
     white-space: nowrap;
 }
 
-.charWidth1 { width: 5px; }
-.charWidth2 { width: 8px; }
-.charWidth3 { width: 10px; }
-.charWidth4 { width: 12px; }
+/* 宽度即游戏基准步进 ÷ 16，随预览字号等比缩放；§k 的盒宽与同组随机字形步进一致 */
+.charWidth3 { width: 0.1875em; }
+.charWidth4 { width: 0.25em; }
+.charWidth5 { width: 0.3125em; }
+.charWidth7 { width: 0.4375em; }
+.charWidth8 { width: 0.5em; }
+.charWidth9 { width: 0.5625em; }

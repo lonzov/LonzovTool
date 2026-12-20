@@ -1,7 +1,7 @@
 """从 public/sprites 的两张字形图生成特殊符号字体 public/fonts/mc-symbols.woff2。
 
 只包含「特殊符号页」列出的那些码点（src/data/glyph-map.json），供 T显 预览做字体回退用 ——
-unifont 点阵黑不含私有区码点，缺了它预览里打特殊符号就是豆腐块。
+主文本字体（MC Game）不含私有区码点，缺了它预览里打特殊符号就是豆腐块。
 
 依赖：Python fontTools（pyftsubset 同源）。
 """
@@ -27,7 +27,7 @@ DST = os.path.join(ROOT, 'public', 'fonts', 'mc-symbols.woff2')
 # ===== 度量规则（字体单位，upem 1000）=====
 # E0 与 E1 在游戏内是同一个「每源像素」尺度，只是源图格子大小不同（32px / 16px），故共用一个系数
 UNITS_PER_SOURCE_PX = 125
-# 符号墨迹中心与 ASCII "H" 的墨迹中心对齐（unifont 的 H 墨迹中心在基线上方 0.3125em）
+# 符号墨迹中心与游戏主字体 ASCII "H" 的墨迹中心对齐（基线上方 0.3125 基准 em）
 CENTER_Y = round(1000 * 0.3125)  # 313
 # 透明边不参与步进，相邻符号之间只留常规间距
 ADVANCE_GAP = 125

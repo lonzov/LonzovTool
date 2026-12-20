@@ -381,7 +381,7 @@ onBeforeUnmount(() => {
 
 /* stylelint-disable declaration-property-value-disallowed-list --
    预览舞台固定深色：它模拟的是游戏内聊天框，内容由 renderMcText 按 Minecraft 原色渲染、
-   假定深底（默认白字 + 半透明黑描边）。改成 --card 会让浅色主题下白字糊在浅色底上。 */
+   假定深底（默认白字）。改成 --card 会让浅色主题下白字糊在浅色底上。 */
 .verify-preview {
   display: flex;
   align-items: center;
@@ -419,10 +419,8 @@ onBeforeUnmount(() => {
 
 .preview-content {
   flex-shrink: 0;
-  /* 行高必须写死，与 T显 预览同一套标定值：符号字形高近 2em，靠字体度量自动算行高
-     会把带符号的行撑到 2.9em。0.8px 字距也是同一处标定来的。 */
-  line-height: 1.19;
-  letter-spacing: 0.8px;
+  /* 与 T显 预览同一套标定：行高按游戏内 20px ÷ 16px，横向宽度交给字体步进 */
+  line-height: 1.25;
 }
 
 .preview-dot {

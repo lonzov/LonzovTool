@@ -312,10 +312,9 @@ onBeforeUnmount(() => {
   /* 永不自动折行：换行只由内容里的 \n 决定，超长行进游戏内一样靠横向滚动看。
     用 pre 而不是 nowrap —— nowrap 会把 \n 当成普通空格，段落就没了 */
   white-space: pre;
-  /* 行高必须写死：符号字形本身近 3em 高，靠字体度量自动算会把带符号的行撑到 2.9em。
-     游戏内符号是跨行叠着的，1.19 = 游戏内行距 20px ÷ 汉字墨迹 17px × 本字体汉字墨迹 1.01em */
-  font-size: 14px; line-height: 1.19; text-align: left;
-  letter-spacing: 0.8px;
+  /* 行高按游戏内 20px 行距 ÷ 16px 基准字号写死；横向宽度全部交给字体步进，
+     再加字距或交给字体度量自动撑行高都会把多行位置带偏 */
+  font-size: 14px; line-height: 1.25; text-align: left;
   /* 缩放锚在左上：居中锚点会让放大后的内容向两端等量溢出，左上那截滚不到 */
   transform-origin: top left;
   transition: transform 0.2s ease;

@@ -2,8 +2,14 @@ import glyphMap from '../data/glyph-map.json'
 
 const shortcodes = glyphMap.shortcodes ?? {}
 
+// nbsp 在字形表里是空格子，游戏里按不换行空格显示；直接映射到私有区码点会落到系统字体
+const CHAR_OVERRIDES = { E0FF: '\u00A0' }
+
 const charByShortcode = new Map(
-  Object.entries(shortcodes).map(([name, hex]) => [name, String.fromCodePoint(parseInt(hex, 16))]),
+  Object.entries(shortcodes).map(([name, hex]) => [
+    name,
+    CHAR_OVERRIDES[hex.toUpperCase()] ?? String.fromCodePoint(parseInt(hex, 16)),
+  ]),
 )
 
 const shortcodeByHex = new Map()

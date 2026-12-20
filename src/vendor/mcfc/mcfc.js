@@ -20,7 +20,8 @@
  * SOFTWARE.
  *
  * 适配修改：导出为 ES module；新增 parseMinecraftTextToHtml 与 parseMinecraftTextToHtmlWithState
- * 两个返回 HTML 字符串的入口，后者额外带出结尾样式状态（finalState），供跨元素串联 § 样式继承。
+ * 两个返回 HTML 字符串的入口，后者额外带出结尾样式状态（finalState），供跨元素串联 § 样式继承；
+ * 按基岩版渲染去掉 Java 的逐字描边。
  */
 
 // 颜色代码映射
@@ -35,20 +36,20 @@ const colorMap = {
     'w': '#8CB3FF'
 }
 
-// 样式代码映射
+// 基岩版的样式代码只有加粗、斜体和随机字符；下划线、删除线是 Java 版独有，m/n 在基岩版是颜色码
 const styleMap = {
     'l': 'font-weight: bold;',
-    'M': 'text-decoration: line-through;',
-    'N': 'text-decoration: underline;',
     'o': 'font-style: italic;',
 }
 
-// 字符宽度分组池
+// §k 随机字符池：按游戏字体的真实步进（基准像素）分组，同组互换不会改变行宽
 const charPools = {
-    'charWidth1': "',.:;i|! `l",
-    'charWidth2': "*-I[]jt\"()<>fk{}",
-    'charWidth3': "$%&+/0123456789=?ABCDEFGHJKLMNOPQRSTUVWXYZ\\^_abcdeghmnopqrsuvwxyz",
-    'charWidth4': "@~"
+    'charWidth3': "!'|",
+    'charWidth4': ",.:;",
+    'charWidth5': "()[]`{}",
+    'charWidth7': "\"1<>Ifijlt",
+    'charWidth8': "#-/023456789=?@ABCDEFGHKLMNOPRSUWXZ\\^abcdeghknopqrsuvxyz",
+    'charWidth9': "$%&*+JQTVY_mw~"
 }
 
 // 构建字符 => 宽度类名映射表
@@ -88,42 +89,8 @@ function getCharWidthClass(c) {
 // 获取与宽度相近的随机字符（用于 §k 乱码）
 function getRandomChar(baseChar) {
     const widthClass = getCharWidthClass(baseChar)
-    const pool = charPools[widthClass] || charPools['charWidth3']
+    const pool = charPools[widthClass] || charPools['charWidth8']
     return pool[Math.floor(Math.random() * pool.length)] || ' '
-}
-
-// 颜色缓存
-const colorCache = {
-    rgb: new Map()
-}
-
-// 将颜色转为RGB数组并缓存
-function parseColorToRGB(color) {
-    if (color.startsWith('#') && color.length === 7) {
-        const r = parseInt(color.slice(1, 3), 16)
-        const g = parseInt(color.slice(3, 5), 16)
-        const b = parseInt(color.slice(5, 7), 16)
-        return [r, g, b]
-    }
-    const match = color.match(/^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/)
-    if (match) return match.slice(1).map(Number)
-    return null
-}
-
-function parseColorToRGBCached(color) {
-    if (colorCache.rgb.has(color)) return colorCache.rgb.get(color)
-    const rgb = parseColorToRGB(color)
-    colorCache.rgb.set(color, rgb)
-    return rgb
-}
-
-// 根据颜色判断描边颜色
-function getStrokeColor(color) {
-    const rgb = parseColorToRGBCached(color)
-    if (!rgb) return '#000000'
-    const [r, g, b] = rgb
-    const brightness = 0.299 * r + 0.587 * g + 0.114 * b
-    return brightness < 128 ? '#FFFFFFCC' : '#000000CC'
 }
 
 /**
@@ -135,17 +102,15 @@ function getStrokeColor(color) {
  */
 export function parseMinecraftText(text, defaultColor = '#FFFFFF', initialState = null) {
     const container = document.createElement('span')
-    let currentColor, strokeColor, currentStyles, obfuscated, currentHex
+    let currentColor, currentStyles, obfuscated, currentHex
 
     if (initialState) {
         currentColor = initialState.currentColor
-        strokeColor = initialState.strokeColor
         currentStyles = initialState.currentStyles
         obfuscated = initialState.obfuscated
         currentHex = initialState.currentHex || defaultColor
     } else {
         currentColor = `color: ${defaultColor};`
-        strokeColor = getStrokeColor(defaultColor)
         currentStyles = ''
         obfuscated = false
         currentHex = defaultColor
@@ -156,19 +121,13 @@ export function parseMinecraftText(text, defaultColor = '#FFFFFF', initialState 
             const code = text[++i]
             if (colorMap[code]) {
                 const hex = colorMap[code]
-                strokeColor = getStrokeColor(hex)
                 currentColor = `color: ${hex};`
                 currentHex = hex
-                // 颜色样式只覆盖颜色，不重置非颜色样式（§l/§M/§N/§o/§k），让样式可以被继承
+                // 颜色样式只覆盖颜色，不重置非颜色样式（§l/§o/§k），让样式可以被继承
             } else if (styleMap[code]) {
-                if (code === 'M' || code === 'N') {
-                    currentStyles += styleMap[code] + `text-decoration-color: ${currentHex};`
-                } else {
-                    currentStyles += styleMap[code]
-                }
+                currentStyles += styleMap[code]
             } else if (code === 'r') {
                 currentColor = `color: ${defaultColor};`
-                strokeColor = getStrokeColor(defaultColor)
                 currentStyles = ''
                 obfuscated = false
                 currentHex = defaultColor
@@ -196,7 +155,7 @@ export function parseMinecraftText(text, defaultColor = '#FFFFFF', initialState 
         const outerSpan = document.createElement('span')
         const innerSpan = document.createElement('span')
 
-        outerSpan.style.cssText = `paint-order: stroke; -webkit-text-stroke: 0.03em ${strokeColor}; display: inline-block;`
+        outerSpan.style.cssText = 'display: inline-block;'
         innerSpan.style.cssText = currentColor + currentStyles
 
         if (obfuscated) {
@@ -213,7 +172,7 @@ export function parseMinecraftText(text, defaultColor = '#FFFFFF', initialState 
     }
 
     // 将最终状态挂到 DOM 元素上，供调用方获取
-    container._finalState = { currentColor, strokeColor, currentStyles, obfuscated, currentHex }
+    container._finalState = { currentColor, currentStyles, obfuscated, currentHex }
     return container
 }
 

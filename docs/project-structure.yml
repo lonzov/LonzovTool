@@ -286,8 +286,8 @@ src:
     third-party.md: 第三方组件与许可声明页
   vendor:
     mcfc:
-      mcfc.js: Minecraft 格式化代码渲染库（MIT），用于 T显编辑器 § 颜色代码渲染
-      mcfc.css: MCFC 渲染库样式
+      mcfc.js: Minecraft 格式化代码渲染库（MIT），用于 T显编辑器 § 颜色与样式渲染，已按基岩版预览去掉 Java 描边
+      mcfc.css: MCFC 渲染库样式与预览字体声明（MC Game / MC Symbols）
       LICENSE: MCFC 库 MIT 许可证
   router:
     index.js: Vue Router 路由配置，包含 NProgress 集成、SEO meta 映射、登录与提权回跳参数的同源校验、账号中心与控制的访问守卫与 @vueuse/head 动态更新
@@ -321,7 +321,7 @@ public:
   logos/: 首页工具卡片 Logo 图片
   img/: 图片资源
   sprites/: Minecraft Unicode 精灵图（glyph_E0.png / glyph_E1.png 源图 + glyph-pack.png 构建产物）与表情短代码映射 emoticons.json
-  fonts/: 自定义字体文件（unifontdianzhenhei-16.0.04.woff2 / mc-symbols.woff2 / harmonyos-hollow.woff2），文本字体文件名带上游版本号用于绕过 SW 的 CacheFirst 长期缓存
+  fonts/: 自定义字体文件（mc-game-26.71.woff2 / mc-symbols.woff2 / harmonyos-hollow.woff2），游戏字体文件名带资源包版本用于绕过 SW 的 CacheFirst 长期缓存
   .well-known/assetlinks.json: Android 数字资产链接验证文件
   agent/: 构建期生成的 AI 文档（sync-agent-docs.js 输出，不参与 git），索引与分篇均为可直接抓取的 Markdown
   llms.txt: 构建期生成的站点 AI 文档发现入口，指向 agent/plugin-dev/index.md
@@ -350,5 +350,5 @@ scripts:
   build-glyph-sprites.cjs: 预构建脚本，从 Minecraft 风格字形 PNG 自动检测非空字符并打包为紧凑雪碧图+码点映射与表情短代码 JSON
   build-symbol-font.js: 预构建脚本，调用下面的 .py 生成特殊符号字体，无 Python 时跳过并沿用已有产物
   build-symbol-font.py: 从上面两张字形图生成特殊符号字体 public/fonts/mc-symbols.woff2，供 T显预览做字体回退
-  build-text-font.js: 预构建脚本，调用下面的 .py 改写文本字体步进，无 Python 时跳过并沿用已有产物
-  build-text-font.py: 改写 unifont 点阵黑的步进以对齐游戏内（少数标点与空格单独钉死），全角段字形取自游戏资源包的 glyph_FF.png，就地覆盖同名字体文件
+  build-game-font.js: 预构建脚本，调用下面的 .py 生成游戏字形度量字体，无 Python 或资源包时跳过并沿用已有产物
+  build-game-font.py: 从基岩版 glyph 表生成 public/fonts/mc-game-<版本>.woff2，按实测度量写入逐字步进与居中偏移
