@@ -78,8 +78,8 @@ src:
       RawJsonColorModal.vue: T显编辑器：颜色参考表弹窗
       RawJsonLangModal.vue: T显编辑器：语言包管理弹窗（导入/切换/重命名/删除）
       RawJsonSimulatorModal.vue: T显编辑器：预览模拟器弹窗（玩家名/缺失分值/标签/记分板）
-      RawJsonPluginDrawer.vue: T显编辑器：插件抽屉（发现/导入/已安装三页，搜索与分类/标签级联筛选、导入文档入口、更新日志弹窗、已安装导出 ZIP）
-      RawJsonPluginCard.vue: T显编辑器：插件卡片（图标/名称/作者版本体积下载量/开源声明/说明/运行或安装/本地导入标记/更新日志/启用开关/更多菜单），市场安装与已安装运行均为右上角操作图标按钮，已安装菜单带操作图标
+      RawJsonPluginDrawer.vue: T显编辑器：插件抽屉（发现/导入/已安装三页，搜索与分类/标签级联筛选、导入文档入口、导入页高级配置本地调试、更新日志弹窗、已安装导出 ZIP）
+      RawJsonPluginCard.vue: T显编辑器：插件卡片（图标/名称/作者版本体积下载量/开源声明/说明/运行或安装/本地导入与调试标记/更新日志/启用开关/更多菜单），市场安装与已安装运行均为右上角操作图标按钮，已安装菜单带操作图标
       RawJsonPluginRunModal.vue: T显编辑器：插件生成弹窗（按清单渲染参数表单 + 实时预览 + 写入元素）
       RawJsonPluginCheckboxField.vue: T显编辑器：插件选择控件（对号勾选/圆形/圆角矩形三种样式，单选/多选、互斥项与数量限制）
       RawJsonPluginSubmitModal.vue: T显编辑器：提交到市场弹窗（登录判定与等级配额提示、清单预填、图标压缩、提交审核）
@@ -199,7 +199,8 @@ src:
     useRawJsonEditor.js: T显编辑器核心状态与逻辑（模块级单例）
     useRawJsonLayout.js: T显编辑器桌面端分栏尺寸：宽度按像素、上下分栏按比例，含越界收口与 localStorage 持久化（模块级单例）
     useRawJsonLang.js: T显编辑器语言包状态与 localforage(IndexedDB) 持久化（模块级单例）
-    useRawJsonPlugins.js: T显编辑器插件状态与 IndexedDB 持久化、包导入/安装/卸载与生成结果落地（市场完整标识优先、跨标签同步、模块级单例）
+    useRawJsonPlugins.js: T显编辑器插件状态与 IndexedDB 持久化、包导入/安装/卸载与生成结果落地（市场完整标识优先、调试绑定持久化、跨标签同步、模块级单例）
+    useRawJsonPluginDebug.js: T显编辑器插件本地调试：File System Access API 绑定本地文件/目录、句柄持久化、轮询同步源码并触发预览刷新
     useRawJsonPluginMarket.js: T显编辑器插件市场：分页搜索/分类标签筛选、IndexedDB 列表缓存、版本号刷新、发现/安装/更新与提交审核（模块级单例）
     useRawJsonSimulator.js: T显编辑器预览模拟器状态与 localStorage 持久化（模块级单例）
     useRawJsonRenderMode.js: T显编辑器渲染模式（游戏 / JSON）状态与 localStorage 持久化（模块级单例）

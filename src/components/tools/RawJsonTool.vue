@@ -34,6 +34,7 @@ import RawJsonPluginRunModal from './RawJsonPluginRunModal.vue'
 import RawJsonPluginSubmitModal from './RawJsonPluginSubmitModal.vue'
 import { initLangStore } from '../../composables/useRawJsonLang.js'
 import { initPluginStore } from '../../composables/useRawJsonPlugins.js'
+import { disposePluginDebug, initPluginDebug } from '../../composables/useRawJsonPluginDebug.js'
 import { loadSimFromStorage, disposeSimulator } from '../../composables/useRawJsonSimulator.js'
 import { loadRenderMode } from '../../composables/useRawJsonRenderMode.js'
 import { startObfuscateTimer, stopObfuscateTimer } from '../../vendor/mcfc/mcfc.js'
@@ -225,7 +226,7 @@ function syncCompact(width) {
 onMounted(() => {
   document.addEventListener('keydown', handleKeydown)
   initLangStore()
-  initPluginStore()
+  initPluginStore().then(() => initPluginDebug()).catch(() => {})
   // 渲染模式可能让预览舞台同时存在于大区域与设置面板，§k 抖动交给页面级持有
   startObfuscateTimer()
 
@@ -241,6 +242,7 @@ onBeforeUnmount(() => {
   resizeObserver?.disconnect()
   stopObfuscateTimer()
   disposeSimulator()
+  disposePluginDebug()
 })
 </script>
 

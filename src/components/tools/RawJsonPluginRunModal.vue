@@ -17,6 +17,9 @@ import { renderMcText, renderRawtext } from '../../utils/mcTextRender.js'
 import { checkboxSelectionError } from '../../utils/pluginRuntime.js'
 import { lookupTranslate } from '../../composables/useRawJsonLang.js'
 import { simulator } from '../../composables/useRawJsonSimulator.js'
+import {
+  debugBinding, pluginDebugIdentity, pluginDebugRevision,
+} from '../../composables/useRawJsonPluginDebug.js'
 
 const message = useMessage()
 
@@ -41,6 +44,12 @@ let generateController = null
 const currentPlugin = computed(() => (
   enabledPlugins.value.find(plugin => pluginIdentity(plugin) === pluginRunId.value) || null
 ))
+const debugError = computed(() => {
+  const binding = debugBinding.value
+  const plugin = currentPlugin.value
+  if (!binding || binding.status !== 'error' || !plugin) return ''
+  return binding.pluginId === pluginIdentity(plugin) ? binding.error : ''
+})
 
 /** 插件声明 textInput:false 时不显示输入文本框；input.text 依然从目标元素带入，插件可按需读取 */
 const showTextInput = computed(() => currentPlugin.value?.textInput !== false)
@@ -235,6 +244,18 @@ watch(enabledPlugins, () => {
   }
 })
 
+// 本地调试写回新源码后，弹窗开着时立即重跑预览；已有输入保留，只补上清单新增字段的默认值。
+watch(pluginDebugRevision, () => {
+  if (!showPluginRun.value) return
+  const plugin = currentPlugin.value
+  if (!plugin || pluginIdentity(plugin) !== pluginDebugIdentity.value) return
+  const defaults = buildDefaultOptions(plugin.fields)
+  for (const [key, value] of Object.entries(defaults)) {
+    if (!(key in formOptions.value)) formOptions.value[key] = value
+  }
+  refreshPreview({ immediate: true })
+})
+
 function onShowChange(visible) {
   if (!visible) closeRun()
   else showPluginRun.value = true
@@ -418,6 +439,10 @@ onBeforeUnmount(() => {
         <p class="run-hint">{{ targetHint }}</p>
       </div>
 
+      <p v-if="debugError" class="run-debug-error" role="status">
+        本地调试更新失败：{{ debugError }}（当前仍使用上一版）
+      </p>
+
       <div class="run-preview">
         <div class="run-preview-head">
           <span class="run-label">{{ previewKind === 'display' ? '展示' : '预览' }}</span>
@@ -478,6 +503,18 @@ onBeforeUnmount(() => {
 }
 .run-hint { margin: 0; font-size: 11px; color: var(--muted-foreground); transition: color 0.4s ease; }
 .run-field-error { margin: 0; font-size: 11px; color: var(--destructive); transition: color 0.4s ease; }
+.run-debug-error {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--muted);
+  color: var(--destructive);
+  font-size: 12px;
+  line-height: 1.55;
+  word-break: break-word;
+  transition: background-color 0.4s ease, border-color 0.4s ease, color 0.4s ease;
+}
 
 .run-input-mono :deep(.n-input__textarea-el),
 .run-input-mono :deep(.n-input__input-el) {

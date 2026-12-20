@@ -25,6 +25,7 @@ const DB_NAME = 'lonzovtool-rawjson-plugins'
 const STORE_NAME = 'plugins'
 const PREFIX_META = 'meta:'
 const PREFIX_DATA = 'data:'
+const PREFIX_DEBUG = 'debug:'
 const PLUGIN_LIST_CHANNEL = 'lonzovtool-rawjson-plugins'
 /** 上限防止本地存储被无限插件占满；正常使用远达不到 */
 export const MAX_INSTALLED_PLUGINS = 100
@@ -176,9 +177,9 @@ export function findInstalledPlugin(idOrIdentity) {
  * 安装或覆盖插件。
  * 同 id 已存在且未显式覆盖时返回 { needsConfirm: true }，由界面决定是否提示。
  * @param {{ manifest: object, source: string, iconUrl?: string, fileName?: string, bytes?: number }} draft
- * @param {{ overwrite?: boolean, identity?: string, marketKey?: string }} [options]
+ * @param {{ overwrite?: boolean, identity?: string, marketKey?: string, preserveOrder?: boolean }} [options]
  */
-export async function installPlugin(draft, { overwrite = false, identity = '', marketKey = '' } = {}) {
+export async function installPlugin(draft, { overwrite = false, identity = '', marketKey = '', preserveOrder = false } = {}) {
   if (!draft?.manifest || !draft.source) throw new Error('插件数据不完整')
   const store = await getStore()
   if (!store) throw new Error('当前环境不支持本地存储，无法安装插件')
@@ -194,6 +195,7 @@ export async function installPlugin(draft, { overwrite = false, identity = '', m
     ? pluginList.value.find(item => item.id === localId && !item.marketKey && pluginIdentity(item) === localId)
     : null
   const previous = existing || legacy
+  const keepPlace = preserveOrder && Boolean(previous) && pluginIdentity(previous) === installedIdentity
 
   const meta = toStorable({
     ...draft.manifest,
@@ -208,7 +210,7 @@ export async function installPlugin(draft, { overwrite = false, identity = '', m
     changelog: draft.changelog || '',
     // 覆盖安装保留原来的启用状态，升级不应把用户停用的插件悄悄打开
     enabled: previous ? previous.enabled !== false : true,
-    installedAt: Date.now(),
+    installedAt: keepPlace && previous.installedAt ? previous.installedAt : Date.now(),
   })
   let previousSource = null
   if (previous) {
@@ -233,10 +235,21 @@ export async function installPlugin(draft, { overwrite = false, identity = '', m
     } catch { /* ignore */ }
     throw new Error(describeStorageError(error), { cause: error })
   }
-  pluginList.value = [meta, ...pluginList.value.filter(item => (
-    pluginIdentity(item) !== installedIdentity
-    && (!legacy || pluginIdentity(item) !== pluginIdentity(legacy))
-  ))]
+  if (keepPlace) {
+    const index = pluginList.value.findIndex(item => pluginIdentity(item) === installedIdentity)
+    if (index >= 0) {
+      const next = pluginList.value.slice()
+      next.splice(index, 1, meta)
+      pluginList.value = next
+    } else {
+      pluginList.value = [meta, ...pluginList.value]
+    }
+  } else {
+    pluginList.value = [meta, ...pluginList.value.filter(item => (
+      pluginIdentity(item) !== installedIdentity
+      && (!legacy || pluginIdentity(item) !== pluginIdentity(legacy))
+    ))]
+  }
   if (legacy) {
     try {
       await store.removeItem(PREFIX_DATA + pluginIdentity(legacy))
@@ -352,6 +365,41 @@ async function readPluginSource(identity) {
 /** 读入口源码（提交市场等需要把本地包交给后端的地方） */
 export function getPluginSource(id) {
   return readPluginSource(id)
+}
+
+// ========== 本地调试绑定 ==========
+// FileSystemHandle 只能走结构化克隆进 IndexedDB；这里绕开 toStorable，不经过 JSON。
+
+export async function loadDebugBindingRecord() {
+  const store = await getStore()
+  if (!store) return null
+  try {
+    return await store.getItem(PREFIX_DEBUG + 'binding')
+  } catch {
+    return null
+  }
+}
+
+export async function saveDebugBindingRecord(record) {
+  const store = await getStore()
+  if (!store) return false
+  try {
+    await store.setItem(PREFIX_DEBUG + 'binding', record)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export async function clearDebugBindingRecord() {
+  const store = await getStore()
+  if (!store) return false
+  try {
+    await store.removeItem(PREFIX_DEBUG + 'binding')
+    return true
+  } catch {
+    return false
+  }
 }
 
 /** 复选框等多选字段的值是数组；Vue 的深层响应式代理不能被 postMessage 结构化克隆，先转成纯数据 */

@@ -1,9 +1,14 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { NCascader, NDrawer, NDrawerContent, NIcon, NInput, NPagination, NSkeleton, NTabPane, NTabs, useMessage } from 'naive-ui'
+import { computed, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
-  ArrowClockwise24Regular, ArrowImport24Regular, CloudArrowDown24Regular, Filter24Regular,
-  Info16Regular, Sparkle24Regular,
+  NCascader, NCollapseTransition, NDrawer, NDrawerContent, NDropdown, NIcon, NInput,
+  NPagination, NSkeleton, NTabPane, NTabs, NTooltip, useMessage,
+} from 'naive-ui'
+import {
+  ArrowClockwise24Regular, ArrowImport24Regular, ArrowSync16Regular, ChevronDown16Regular,
+  ChevronUp16Regular, CloudArrowDown24Regular, Dismiss16Regular, Document16Regular,
+  ErrorCircle16Regular, Filter24Regular, FolderOpen16Regular, Info16Regular,
+  QuestionCircle16Regular, Sparkle24Regular, Warning16Regular,
 } from '@vicons/fluent'
 import AppButton from '../ui/AppButton.vue'
 import RawJsonPluginCard from './RawJsonPluginCard.vue'
@@ -26,6 +31,10 @@ import {
   marketUpdates, openPluginSubmit, refreshMarket as refreshMarketVersion,
 } from '../../composables/useRawJsonPluginMarket.js'
 import { accountFetch } from '../../account/accountRequest.js'
+import {
+  connectDebugSource, debugBinding, debugBusy, debugDirSupported, debugFileSupported,
+  debugNotice, debugSupported, disconnectDebug, reauthorizeDebug, refreshPluginDebugSupport,
+} from '../../composables/useRawJsonPluginDebug.js'
 
 const props = defineProps({
   /** 编辑器切成紧凑布局时，抽屉改为底部面板 */
@@ -37,7 +46,46 @@ const fileInput = ref(null)
 const dragActive = ref(false)
 const installingId = ref('')
 const checkingUpdates = ref(false)
+const debugExpanded = ref(false)
 let dragDepth = 0
+
+const debugStatusLabel = computed(() => {
+  const status = debugBinding.value?.status
+  if (status === 'connected') return '调试中'
+  if (status === 'permission') return '需授权'
+  if (status === 'connecting') return '连接中'
+  if (status === 'error') return '同步失败'
+  return ''
+})
+const debugKindLabel = computed(() => (debugBinding.value?.kind === 'directory' ? '目录' : '单文件'))
+const debugSyncedAt = computed(() => {
+  const time = debugBinding.value?.syncedAt
+  if (!time) return ''
+  try {
+    return new Date(time).toLocaleTimeString('zh-CN', {
+      hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit',
+    })
+  } catch {
+    return ''
+  }
+})
+const debugMenuIcon = component => () => h(NIcon, { component, size: 16 })
+const debugMenuOptions = computed(() => {
+  const binding = debugBinding.value
+  const options = []
+  if (binding?.status === 'permission') {
+    options.push({ label: '恢复读取权限', key: 'reauth', icon: debugMenuIcon(ArrowSync16Regular) })
+  }
+  options.push(
+    { label: '单个文件', key: 'file', icon: debugMenuIcon(Document16Regular), disabled: !debugFileSupported.value },
+    { label: '完整目录', key: 'directory', icon: debugMenuIcon(FolderOpen16Regular), disabled: !debugDirSupported.value },
+  )
+  if (binding) {
+    options.push({ type: 'divider', key: 'divider' })
+    options.push({ label: '断开调试', key: 'disconnect', icon: debugMenuIcon(Dismiss16Regular) })
+  }
+  return options
+})
 
 const { sheetPlacement, sheetWidth, sheetHeight, sheetHeaderStyle, sheetStyle } = useMobileSheet(
   () => props.compact,
@@ -173,6 +221,7 @@ watch(pluginTab, (tab) => {
   if (tab === 'discover' && !marketLoaded.value) fetchMarket().catch(() => {})
 })
 
+onMounted(() => refreshPluginDebugSupport())
 onBeforeUnmount(() => clearTimeout(searchTimer))
 
 function pickFile() {
@@ -252,6 +301,49 @@ async function installSample() {
   } finally {
     pluginInstalling.value = false
   }
+}
+
+async function onChooseDebugSource(kind) {
+  try {
+    const picked = await connectDebugSource(kind)
+    if (!picked) return
+    const binding = debugBinding.value
+    if (binding?.status === 'connected') {
+      message.success(`已连接「${binding.pluginName || binding.name}」，保存后将自动更新`)
+    } else if (binding?.error) {
+      message.warning(`已连接，但暂时无法读取：${binding.error}`)
+    }
+  } catch (error) {
+    message.error(error?.message || '无法读取本地来源')
+  }
+}
+
+async function onReauthorizeDebug() {
+  try {
+    const ok = await reauthorizeDebug()
+    if (ok) message.success('已恢复本地读取')
+    else if (debugBinding.value?.error) message.error(debugBinding.value.error)
+    else message.warning('未获得读取权限')
+  } catch (error) {
+    message.error(error?.message || '重新授权失败')
+  }
+}
+
+async function onDisconnectDebug() {
+  await disconnectDebug()
+  message.success('已断开本地调试，已安装插件保留当前版本')
+}
+
+function onDebugMenuSelect(key) {
+  if (key === 'file') onChooseDebugSource('file')
+  else if (key === 'directory') onChooseDebugSource('directory')
+  else if (key === 'reauth') onReauthorizeDebug()
+  else if (key === 'disconnect') onDisconnectDebug()
+}
+
+function isDebuggingPlugin(plugin) {
+  const id = debugBinding.value?.pluginId
+  return Boolean(id) && id === pluginIdentity(plugin)
 }
 
 async function doRemove(plugin) {
@@ -586,6 +678,114 @@ async function submitPlugin(plugin) {
               第一次写插件？先看
               <a class="plugin-link" href="/docs/plugin-dev" target="_blank" rel="noopener">插件开发文档</a>
             </p>
+
+            <div class="plugin-advanced">
+              <button
+                type="button"
+                class="plugin-advanced-toggle"
+                :aria-expanded="debugExpanded"
+                @click="debugExpanded = !debugExpanded"
+              >
+                <span class="plugin-advanced-label">高级配置</span>
+                <span class="plugin-advanced-right">
+                  <template v-if="debugBinding">
+                    <span class="plugin-advanced-status">
+                      <span class="plugin-debug-state" :class="`plugin-debug-state--${debugBinding.status}`">
+                        {{ debugStatusLabel }}
+                      </span>
+                      <span class="plugin-advanced-source">{{ debugBinding.name }}</span>
+                    </span>
+                  </template>
+                  <span
+                    v-else-if="debugNotice"
+                    class="plugin-debug-state plugin-debug-state--warning"
+                  >
+                    调试已断开
+                  </span>
+                  <NIcon :component="debugExpanded ? ChevronUp16Regular : ChevronDown16Regular" :size="14" />
+                </span>
+              </button>
+
+              <NCollapseTransition :show="debugExpanded">
+                <div class="plugin-advanced-panel-wrap">
+                  <div class="plugin-advanced-panel">
+                    <div class="plugin-debug-setting">
+                      <div class="plugin-debug-info">
+                        <div class="plugin-debug-title-row">
+                          <span class="plugin-debug-title">本地调试</span>
+                          <NTooltip trigger="hover" placement="right" :to="true">
+                            <template #trigger>
+                              <NIcon :component="QuestionCircle16Regular" class="plugin-debug-help" />
+                            </template>
+                            <span class="plugin-debug-tip">
+                              绑定本地插件文件或目录，保存后自动更新已安装插件并刷新运行预览；只读取所选内容。
+                            </span>
+                          </NTooltip>
+                          <span
+                            v-if="debugBinding"
+                            class="plugin-debug-state"
+                            :class="`plugin-debug-state--${debugBinding.status}`"
+                          >
+                            {{ debugStatusLabel }}
+                          </span>
+                        </div>
+                        <p v-if="debugBinding" class="plugin-debug-meta">
+                          <span class="plugin-debug-source-name">{{ debugBinding.name }}</span>
+                          <span class="plugin-debug-meta-text">
+                            · {{ debugKindLabel }}<template v-if="debugBinding.pluginName"> · {{ debugBinding.pluginName }}<template v-if="debugBinding.pluginVersion"> v{{ debugBinding.pluginVersion }}</template></template>
+                          </span>
+                        </p>
+                        <p v-if="debugBinding?.error" class="plugin-debug-error" role="alert">
+                          <NIcon :component="ErrorCircle16Regular" :size="14" class="plugin-debug-error-icon" />
+                          <span>{{ debugBinding.error }}</span>
+                        </p>
+                        <p v-if="debugBinding?.error" class="plugin-debug-hint">
+                          保存修复后会自动重试，也可从右侧菜单断开调试。
+                        </p>
+                        <p v-else-if="debugBinding?.status === 'permission'" class="plugin-debug-hint">
+                          浏览器需要重新确认读取权限，请从右侧菜单选择「恢复读取权限」。
+                        </p>
+                        <p v-else-if="debugBinding?.status === 'connected'" class="plugin-debug-hint">
+                          保存后自动更新已安装插件<template v-if="debugSyncedAt">，上次同步 {{ debugSyncedAt }}</template>；可在右侧菜单断开调试（保留当前版本）。
+                        </p>
+                        <p v-else-if="!debugSupported" class="plugin-debug-hint">
+                          当前浏览器不支持读取本地文件或目录：本地调试需要Chrome/Edge桌面版，并通过HTTPS访问。
+                        </p>
+                        <p v-else class="plugin-debug-hint">
+                          单个文件支持.js/.zip；完整目录支持包含manifest.json的插件包，或只放一个插件.js的目录。
+                        </p>
+                        <p v-if="debugNotice" class="plugin-debug-notice" role="status">
+                          <NIcon :component="Warning16Regular" :size="14" class="plugin-debug-notice-icon" />
+                          <span>{{ debugNotice }}</span>
+                        </p>
+                      </div>
+
+                      <div class="plugin-debug-control">
+                        <NDropdown
+                          trigger="click"
+                          placement="bottom-end"
+                          :options="debugMenuOptions"
+                          :disabled="debugBusy || (!debugSupported && !debugBinding)"
+                          @select="onDebugMenuSelect"
+                        >
+                          <AppButton
+                            variant="outline"
+                            size="sm"
+                            :loading="debugBusy"
+                            :disabled="!debugSupported && !debugBinding"
+                          >
+                            <span class="plugin-debug-select-label">
+                              {{ debugBinding ? '更换来源' : '选择来源' }}
+                              <NIcon :component="ChevronDown16Regular" :size="13" />
+                            </span>
+                          </AppButton>
+                        </NDropdown>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </NCollapseTransition>
+            </div>
           </div>
         </NTabPane>
 
@@ -625,6 +825,7 @@ async function submitPlugin(plugin) {
                 :enabled="plugin.enabled !== false"
                 :has-update="marketUpdates.has(pluginIdentity(plugin))"
                 :local-import="marketLoaded && isLocalImport(plugin)"
+                :debugging="isDebuggingPlugin(plugin)"
                 :market-installed="isMarketInstalled(plugin)"
                 :show-changelog="marketUpdates.has(pluginIdentity(plugin)) && Boolean(marketUpdates.get(pluginIdentity(plugin))?.has_changelog)"
                 :busy="installingId === pluginIdentity(plugin)"
@@ -804,6 +1005,170 @@ async function submitPlugin(plugin) {
 .plugin-notice-icon { flex-shrink: 0; margin-top: 1px; }
 
 .plugin-hint { margin: 0; font-size: 12px; color: var(--muted-foreground); transition: color 0.4s ease; }
+
+.plugin-advanced {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  transition: border-color 0.4s ease;
+}
+.plugin-advanced-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: color 0.2s ease;
+}
+.plugin-advanced-toggle:hover { color: var(--foreground); }
+.plugin-advanced-label { flex-shrink: 0; }
+.plugin-advanced-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.plugin-advanced-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.plugin-advanced-source {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--muted-foreground);
+  transition: color 0.4s ease;
+}
+.plugin-advanced-panel-wrap { padding-top: 14px; }
+.plugin-advanced-panel { min-width: 0; }
+.plugin-debug-setting {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.plugin-debug-info {
+  flex: 1;
+  min-width: 0;
+}
+.plugin-debug-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.plugin-debug-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--foreground);
+  transition: color 0.4s ease;
+}
+.plugin-debug-help {
+  font-size: 13px;
+  color: var(--muted-foreground);
+  cursor: help;
+  transition: color 0.2s ease;
+}
+.plugin-debug-help:hover { color: var(--foreground); }
+.plugin-debug-tip {
+  display: block;
+  max-width: 240px;
+  line-height: 1.55;
+}
+.plugin-debug-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 8px 0 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+  transition: color 0.4s ease;
+}
+.plugin-debug-source-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--foreground);
+  transition: color 0.4s ease;
+}
+.plugin-debug-meta-text { min-width: 0; }
+.plugin-debug-hint {
+  margin: 6px 0 0;
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--muted-foreground);
+  transition: color 0.4s ease;
+}
+.plugin-debug-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--destructive);
+  word-break: break-word;
+  transition: color 0.4s ease;
+}
+.plugin-debug-error-icon { flex-shrink: 0; margin-top: 1px; }
+.plugin-debug-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  margin: 6px 0 0;
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--warning);
+  transition: color 0.4s ease;
+}
+.plugin-debug-notice-icon { flex-shrink: 0; margin-top: 1px; }
+.plugin-debug-control { flex-shrink: 0; }
+.plugin-debug-select-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.plugin-debug-state {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: var(--radius-full);
+  corner-shape: round;
+  background: color-mix(in srgb, var(--muted-foreground) 12%, transparent);
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
+  transition: color 0.4s ease, background-color 0.4s ease;
+}
+.plugin-debug-state--connected {
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 14%, transparent);
+}
+.plugin-debug-state--permission,
+.plugin-debug-state--warning {
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 14%, transparent);
+}
+.plugin-debug-state--error {
+  color: var(--destructive);
+  background: color-mix(in srgb, var(--destructive) 14%, transparent);
+}
 
 .plugin-error {
   margin: 0;

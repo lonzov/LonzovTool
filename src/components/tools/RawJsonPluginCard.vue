@@ -28,6 +28,8 @@ const props = defineProps({
   marketAction: { type: String, default: 'install' },
   /** 已安装但不在当前市场列表里（本地导入或已下架） */
   localImport: { type: Boolean, default: false },
+  /** 已安装且当前绑定着本地调试来源：左上角角标改为绿色「调试」 */
+  debugging: { type: Boolean, default: false },
   /** 从市场安装：不允许再提交到市场，提交入口置灰 */
   marketInstalled: { type: Boolean, default: false },
   /** 有可用更新且远端带更新日志 */
@@ -243,7 +245,13 @@ const runLabel = computed(() => (
     class="plugin-card"
     :class="{ 'plugin-card--installed': mode === 'installed' }"
   >
-    <span v-if="mode === 'installed' && localImport" class="plugin-local-badge">本地</span>
+    <span
+      v-if="mode === 'installed' && (debugging || localImport)"
+      class="plugin-local-badge"
+      :class="{ 'plugin-local-badge--debugging': debugging }"
+    >
+      {{ debugging ? '调试' : '本地' }}
+    </span>
     <div class="plugin-card-head">
       <span class="plugin-icon">
         <img v-if="safeIcon" :src="safeIcon" alt="" />
@@ -426,6 +434,7 @@ const runLabel = computed(() => (
 /* 角标位于卡片的内边距里，不改变卡片布局、不盖住边框；
    左上角随卡片内圆角裁切，两枚反向圆角把角标熔接进上缘与左缘 */
 .plugin-local-badge {
+  --plugin-badge-bg: var(--background);
   position: absolute;
   top: 0;
   left: 0;
@@ -436,7 +445,7 @@ const runLabel = computed(() => (
   padding: 0 8px;
   border-bottom-right-radius: calc(var(--radius-xs) * 0.7);
   corner-shape: round;
-  background: var(--background);
+  background: var(--plugin-badge-bg);
   font-size: 10px;
   font-weight: 500;
   line-height: 1;
@@ -445,13 +454,17 @@ const runLabel = computed(() => (
   pointer-events: none;
   transition: color 0.4s ease, background-color 0.4s ease;
 }
+.plugin-local-badge--debugging {
+  --plugin-badge-bg: color-mix(in srgb, var(--success) 14%, transparent);
+  color: var(--success);
+}
 .plugin-local-badge::before,
 .plugin-local-badge::after {
   content: '';
   position: absolute;
   width: 3px;
   height: 3px;
-  background: radial-gradient(circle at 100% 100%, transparent 2.5px, var(--background) 3px);
+  background: radial-gradient(circle at 100% 100%, transparent 2.5px, var(--plugin-badge-bg) 3px);
 }
 .plugin-local-badge::before { top: 0; left: 100%; }
 .plugin-local-badge::after { top: 100%; left: 0; }
