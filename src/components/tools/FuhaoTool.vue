@@ -1,10 +1,11 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
-import { NIcon, useMessage, NSwitch } from 'naive-ui'
-import { CurrencyDollarEuro20Regular } from '@vicons/fluent'
+import { NIcon, NRadio, NRadioGroup, NTooltip, useMessage } from 'naive-ui'
+import { CurrencyDollarEuro20Regular, QuestionCircle32Regular } from '@vicons/fluent'
 import { useMouseGlow, applyGlow } from '../../composables/useMouseGlow.js'
 import { useToolStorage } from '../../composables/useToolStorage.js'
 import { renderMcText } from '../../utils/mcTextRender.js'
+import { getEmoticonShortcode } from '../../utils/mcEmoticon.js'
 import { copyText } from '../../utils/clipboard.js'
 import data from '../../data/glyph-map.json'
 import '../../vendor/mcfc/mcfc.css'
@@ -29,20 +30,22 @@ const DISPLAY_SIZE = 48    // 卡片中显示尺寸
 const NULL_CHAR = String.fromCharCode(0)
 
 const iconsData = glyphs.map((hex, index) => {
+  const base = {
+    index,
+    codePointHex: hex,
+    bgPositionX: -index * DISPLAY_SIZE,
+    shortcode: getEmoticonShortcode(hex),
+  }
   if (hex === 'a0a') {
     return {
-      index,
-      codePointHex: 'a0a',
+      ...base,
       character: 'a' + NULL_CHAR + 'a',
-      bgPositionX: -index * DISPLAY_SIZE,
     }
   }
   const cp = parseInt(hex, 16)
   return {
-    index,
-    codePointHex: hex,
+    ...base,
     character: String.fromCodePoint(cp),
-    bgPositionX: -index * DISPLAY_SIZE,
   }
 })
 
@@ -69,30 +72,52 @@ const previewHtml = computed(() => {
 })
 
 // ===== 复制模式 =====
-const copyModeCodepoint = ref(false)
+const STORAGE_KEY = 'lonzovtool-fuhao'
+const COPY_MODES = [
+  { value: 'char', label: '字符', example: '\uE103', isGlyph: true },
+  { value: 'codepoint', label: '码点', example: '\\uE103' },
+  { value: 'shortcode', label: '表情短代码', example: ':code_builder_button:' },
+]
+const COPY_MODE_VALUES = COPY_MODES.map(mode => mode.value)
 
-useToolStorage('lonzovtool-fuhao', { copyModeCodepoint })
+// 旧版本只持久化布尔值 copyModeCodepoint，读到旧数据时映射为对应模式
+function getInitialCopyMode() {
+  if (typeof localStorage === 'undefined') return 'char'
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null')
+    if (saved && COPY_MODE_VALUES.includes(saved.copyMode)) return saved.copyMode
+    if (saved && typeof saved.copyModeCodepoint === 'boolean') {
+      return saved.copyModeCodepoint ? 'codepoint' : 'char'
+    }
+  } catch {
+    // 存储损坏时回落默认模式
+  }
+  return 'char'
+}
 
-function toggleCopyMode(value) {
-  copyModeCodepoint.value = value
+const copyMode = ref(getInitialCopyMode())
+
+useToolStorage(STORAGE_KEY, { copyMode })
+
+function getCopyText(icon) {
+  switch (copyMode.value) {
+    case 'codepoint':
+      if (icon.codePointHex === 'a0a') return '\\u0061\\u0000\\u0061'
+      return `\\u${parseInt(icon.codePointHex, 16).toString(16).padStart(4, '0').toUpperCase()}`
+    case 'shortcode':
+      return icon.shortcode ? `:${icon.shortcode}:` : null
+    default:
+      return icon.character
+  }
 }
 
 // ===== 复制反馈 =====
 async function handleCardClick(icon) {
-
-  let text
-  if (!copyModeCodepoint.value) {
-    text = icon.character
-  } else {
-    if (icon.codePointHex === 'a0a') {
-      text = '\\u0061\\u0000\\u0061'
-    } else {
-      const num = parseInt(icon.codePointHex, 16)
-      if (isNaN(num)) return
-      text = `\\u${num.toString(16).padStart(4, '0').toUpperCase()}`
-    }
+  if (copyMode.value === 'shortcode' && !icon.shortcode) {
+    message.info('该符号暂无表情短代码', { duration: 1000 })
+    return
   }
-
+  const text = getCopyText(icon)
   if (!text) return
 
   const copied = await copyText(text)
@@ -160,16 +185,17 @@ onBeforeUnmount(() => {
     <!-- 模式切换栏 -->
     <div class="mode-bar">
       <span class="mode-label">复制为:</span>
-      <NSwitch
-        :value="copyModeCodepoint"
-        @update:value="toggleCopyMode"
-        size="small"
-        :checked-value="true"
-        :unchecked-value="false"
-      >
-        <template #checked>码点</template>
-        <template #unchecked>字符</template>
-      </NSwitch>
+      <NRadioGroup v-model:value="copyMode" name="fuhao-copy-mode" class="mode-group">
+        <div v-for="option in COPY_MODES" :key="option.value" class="mode-option">
+          <NRadio :value="option.value">{{ option.label }}</NRadio>
+          <NTooltip trigger="hover" placement="top">
+            <template #trigger>
+              <NIcon :component="QuestionCircle32Regular" class="mode-help" />
+            </template>
+            <span class="mode-example">示例：<span :class="{ 'mcfc mode-example-glyph': option.isGlyph }">{{ option.example }}</span></span>
+          </NTooltip>
+        </div>
+      </NRadioGroup>
       <span class="mode-hint">大部分符号在网易版是敏感词 ⚠️</span>
     </div>
 
@@ -180,7 +206,7 @@ onBeforeUnmount(() => {
         :key="icon.codePointHex"
         :ref="(el) => registerCardRef(el, idx)"
         class="symbol-card tool-card glow-border"
-        @click="handleCardClick(icon, $event)"
+        @click="handleCardClick(icon)"
       >
         <div
           class="icon-sprite"
@@ -246,6 +272,45 @@ onBeforeUnmount(() => {
   font-size: 13px;
   font-weight: 600;
   color: var(--muted-foreground);
+}
+
+.mode-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+}
+
+.mode-option {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mode-option :deep(.n-radio__label) {
+  padding-right: 0;
+}
+
+.mode-help {
+  font-size: 13px;
+  color: var(--muted-foreground);
+  cursor: help;
+  transition: color 0.2s ease;
+}
+
+.mode-help:hover {
+  color: var(--foreground);
+}
+
+.mode-example {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.mode-example-glyph {
+  font-size: 1.15em;
+  line-height: 1;
 }
 
 .mode-hint {

@@ -2,8 +2,8 @@
  * rawtext / § 格式化文本 → HTML 渲染内核 —— 纯函数，不依赖 Vue，也不读任何编辑器状态。
  *
  * 与 mcTranslate.js 的分工：那边负责「元素 → 纯文本」（翻译键查表、占位符算法、选择器与
- * 记分板求值），这边负责「纯文本 → HTML」（§ 颜色与样式），以及把元素串起来的调度。
- * 底层用的是 vendor/mcfc 的渲染器，因此和它一样依赖 DOM（document.createElement）。
+ * 记分板求值），这边负责「纯文本 → HTML」（表情短代码替换、§ 颜色与样式），以及把元素
+ * 串起来的调度。底层用的是 vendor/mcfc 的渲染器，因此和它一样依赖 DOM（document.createElement）。
  *
  * 语言包与模拟器由调用方注入，模块自己不认识它们：
  *   不传 lookup    → 一律查不到，退化为显示键名本身（与游戏查不到键时的行为一致）
@@ -17,6 +17,7 @@ import {
   DEFAULT_TEXT_COLOR, PLACEHOLDER_GRAY, escapeHtml,
   renderTranslate, resolveScore, resolveSelector,
 } from './mcTranslate.js'
+import { resolveEmoticonShortcodes } from './mcEmoticon.js'
 
 /** 查不到键时的兜底：mcTranslate 收到 null 会退化为「显示键名本身」 */
 const NO_LOOKUP = () => null
@@ -34,7 +35,7 @@ const ERROR_COLOR = '#666'
  */
 export function renderMcText(text, options = {}) {
   const { defaultColor = DEFAULT_TEXT_COLOR } = options
-  return parseMinecraftTextToHtmlWithState(String(text ?? ''), defaultColor, null).html
+  return parseMinecraftTextToHtmlWithState(resolveEmoticonShortcodes(text), defaultColor, null).html
 }
 
 /**
@@ -72,7 +73,7 @@ export function renderRawtext(elements, options = {}) {
   let html = ''
 
   const pushText = (text) => {
-    const result = parseMinecraftTextToHtmlWithState(String(text ?? ''), defaultColor, state)
+    const result = parseMinecraftTextToHtmlWithState(resolveEmoticonShortcodes(text), defaultColor, state)
     html += result.html
     state = result.finalState
   }

@@ -232,8 +232,9 @@ src:
     iconUpload.js: 上传图片的前端预检与本机压缩（图标 / 推广图 / 反馈截图），体积与格式判据在服务端
     headingSlug.js: Markdown 标题锚点 id 生成，同一文档内重名标题追加序号
     markdownCallout.js: Markdown 标注块的 markdown-it 插件，支持 :::type[标题] 容器与 > [!TYPE] 两种写法，输出统一卡片结构
+    mcEmoticon.js: 表情短代码与字符的互查及短代码文本替换，映射来自构建生成的 glyph-map.json
     mcTranslate.js: 基岩版翻译键渲染内核（.lang/JSON 解析、占位符算法、selector/score 求值），纯函数无框架依赖
-    mcTextRender.js: rawtext 元素与 § 格式化文本到 HTML 的渲染内核，语言包与模拟器由调用方传入，无框架依赖但经 mcfc 渲染器依赖 DOM
+    mcTextRender.js: rawtext 元素与 § 格式化文本到 HTML 的渲染内核，支持表情短代码替换，语言包与模拟器由调用方传入，无框架依赖但经 mcfc 渲染器依赖 DOM
     scrollToTop.js: 回顶的物理缓动
     listMotion.js: 列表行的增删与上下交换过渡（高度收放、FLIP 位移、层次淡化），元素条与翻译键内部列表共用
     zip.js: 最小 ZIP 只读解析（中央目录 + store/deflate），供资源包导入读取内部文件
@@ -264,7 +265,7 @@ src:
     parentMenus.json: 父级菜单配置
     searchEngines.json: 搜索引擎配置
     tools.json: 工具数据（分类与工具项）
-    glyph-map.json: 特殊符号字形码点→雪碧图列索引映射（由 build-glyph-sprites.cjs 构建时生成）
+    glyph-map.json: 特殊符号字形码点→雪碧图列索引与表情短代码映射（由 build-glyph-sprites.cjs 构建时生成）
   docs:
     account.md: 账号与等级说明页，账号能力、等级权益、插件配额与昵称规则
     dev.md: 开发文档
@@ -319,7 +320,7 @@ public:
   app-icon/: PWA 应用图标
   logos/: 首页工具卡片 Logo 图片
   img/: 图片资源
-  sprites/: Minecraft Unicode 精灵图（glyph_E0.png / glyph_E1.png 源图 + glyph-pack.png 构建产物）
+  sprites/: Minecraft Unicode 精灵图（glyph_E0.png / glyph_E1.png 源图 + glyph-pack.png 构建产物）与表情短代码映射 emoticons.json
   fonts/: 自定义字体文件（unifontdianzhenhei-16.0.04.woff2 / mc-symbols.woff2 / harmonyos-hollow.woff2），文本字体文件名带上游版本号用于绕过 SW 的 CacheFirst 长期缓存
   .well-known/assetlinks.json: Android 数字资产链接验证文件
   agent/: 构建期生成的 AI 文档（sync-agent-docs.js 输出，不参与 git），索引与分篇均为可直接抓取的 Markdown
@@ -346,7 +347,7 @@ scripts:
   subset-hollow-font.js: 预构建脚本，从系统 HarmonyOS_Sans_SC_Bold.ttf 提取描边文字字形，子集化为 woff2 到 public/fonts/
   sync-agent-docs.js: 预构建脚本，把插件开发文档转换为可直接抓取的 Markdown（public/agent/plugin-dev）并生成 llms.txt
   deploy.js: 部署脚本，SSH 上传构建产物到服务器并原子替换站点目录（pnpm deploy）
-  build-glyph-sprites.cjs: 预构建脚本，从 Minecraft 风格字形 PNG 自动检测非空字符并打包为紧凑雪碧图+码点映射 JSON
+  build-glyph-sprites.cjs: 预构建脚本，从 Minecraft 风格字形 PNG 自动检测非空字符并打包为紧凑雪碧图+码点映射与表情短代码 JSON
   build-symbol-font.js: 预构建脚本，调用下面的 .py 生成特殊符号字体，无 Python 时跳过并沿用已有产物
   build-symbol-font.py: 从上面两张字形图生成特殊符号字体 public/fonts/mc-symbols.woff2，供 T显预览做字体回退
   build-text-font.js: 预构建脚本，调用下面的 .py 改写文本字体步进，无 Python 时跳过并沿用已有产物

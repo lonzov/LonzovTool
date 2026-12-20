@@ -4,8 +4,9 @@
  * 输入：public/sprites/glyph_E0.png (512×512, 32px/格, 16×16 逻辑网格)
  *       public/sprites/glyph_E1.png (256×256, 16px/格, 16×16 逻辑网格)
  *       public/sprites/null.png    (16×16 空字符)
+ *       public/sprites/emoticons.json (表情短代码与码点映射)
  * 输出：public/sprites/glyph-pack-{hash}.png  (紧凑单行雪碧图, 32px/格, 文件名含内容哈希)
- *       src/data/glyph-map.json             ({ sprite: "glyph-pack-{hash}.png", glyphs: [...] })
+ *       src/data/glyph-map.json             ({ sprite, glyphs: [...], shortcodes: { 名称: 码点 } })
  *
  * 缓存：node_modules/.cache/glyph-hash.json 记录源文件哈希，无变化时跳过构建
  *
@@ -35,7 +36,7 @@ const GLYPH_SOURCES = [
 ]
 
 /** 参与哈希校验的源文件 */
-const SOURCE_FILES = ['glyph_E0.png', 'glyph_E1.png', 'null.png']
+const SOURCE_FILES = ['glyph_E0.png', 'glyph_E1.png', 'null.png', 'emoticons.json']
 
 // ===== 工具函数 =====
 
@@ -221,11 +222,22 @@ async function main() {
   fs.renameSync(tmpPng, spritePng)
   console.log(`  → ${spritePng}`)
 
-  // 码点映射 JSON（含雪碧图文件名）
+  // 码点映射 JSON（含雪碧图文件名与表情短代码）
   const glyphMap = allGlyphs.map((g) => g.hex)
+  const emoticons = JSON.parse(fs.readFileSync(path.join(PUBLIC_SPRITES, 'emoticons.json'), 'utf-8'))
+  const shortcodes = {}
+  for (const item of emoticons) {
+    const name = item?.name
+    const code = item?.code
+    if (typeof name !== 'string' || !/^0x[0-9a-fA-F]+$/.test(code || '')) {
+      console.error(`错误：emoticons.json 条目不合法: ${JSON.stringify(item)}`)
+      process.exit(1)
+    }
+    shortcodes[name] = Number(code).toString(16).toUpperCase()
+  }
   const jsonOut = path.join(DATA_DIR, 'glyph-map.json')
-  fs.writeFileSync(jsonOut, JSON.stringify({ sprite: spriteName, glyphs: glyphMap }) + '\n')
-  console.log(`  → ${jsonOut}`)
+  fs.writeFileSync(jsonOut, JSON.stringify({ sprite: spriteName, glyphs: glyphMap, shortcodes }) + '\n')
+  console.log(`  → ${jsonOut}（含 ${Object.keys(shortcodes).length} 个表情短代码）`)
 
   // 写入缓存
   fs.mkdirSync(path.dirname(CACHE_FILE), { recursive: true })
