@@ -1,5 +1,6 @@
-"""从基岩版字形表生成 T显预览用的游戏度量字体 public/fonts/mc-game-26.71.woff2。
+"""从基岩版字形表生成 T显预览用的游戏度量字体 public/fonts/mc-game-<版本>.woff2。
 
+产物版本号由项目根目录 .env 的 MC_GAME_FONT_VERSION 决定（模板见 .env.example）。
 字形取自基岩版 26.71（社区常称 1.26.71）资源包的 font/glyph_XX.png。按页覆盖 BMP：
 每页 16×16 格，每格位图转成 TrueType 矩形轮廓，
 步进与字形在盒内的位置按游戏内排版规则写入：
@@ -19,6 +20,7 @@
 
 import argparse
 import os
+import re
 import struct
 import sys
 import time
@@ -49,32 +51,47 @@ SOURCE_CELL_PUNCTUATION = {
 SPACE_CODEPOINTS = (0x0020, 0x00A0)
 OMITTED_CODEPOINTS = {0x3000, 0xFFFE, 0xFFFF}
 
-DEFAULT_OUTPUT = os.path.join(ROOT, 'public', 'fonts', 'mc-game-26.71.woff2')
-DEFAULT_TTF = os.path.join(ROOT, 'node_modules', '.cache', 'lonzovtool', 'mc-game-26.71.ttf')
+VERSION_RE = re.compile(r'^[0-9A-Za-z]+(?:[._-][0-9A-Za-z]+)*$')
 
 
-def glyph_dir_candidates():
-    """按优先级列出字形资源包目录候选：环境变量、同级解包目录、网易版与官方版常见路径。"""
-    env = os.environ.get('MC_GLYPH_DIR')
-    if env:
-        yield env
-    parent = os.path.dirname(ROOT)
-    try:
-        for name in sorted(os.listdir(parent)):
-            if name.startswith('br-ar-'):
-                yield os.path.join(parent, name, 'usr', 'bin', 'font')
-    except OSError:
-        pass
-    yield r'D:\MCLDownload\MinecraftBENeteasePath\x64_mc\data\resource_packs\vanilla\font'
-    appdata = os.environ.get('APPDATA')
-    if appdata:
-        yield os.path.join(appdata, '.minecraft', 'resource_packs', 'vanilla', 'font')
+def load_dotenv(path):
+    """读取 KEY=VALUE 格式的 .env；已存在的环境变量优先。"""
+    if not os.path.isfile(path):
+        return
+    with open(path, 'r', encoding='utf-8-sig') as fp:
+        for line in fp:
+            line = line.strip()
+            if not line or line.startswith('#'):
+                continue
+            if line.startswith('export '):
+                line = line[7:].lstrip()
+            if '=' not in line:
+                continue
+            key, value = line.split('=', 1)
+            key = key.strip()
+            value = value.strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
+                value = value[1:-1]
+            if key and key not in os.environ:
+                os.environ[key] = value
+
+
+def resolve_version(explicit=None):
+    version = (explicit or os.environ.get('MC_GAME_FONT_VERSION') or '').strip()
+    if not version:
+        raise ValueError('缺少 MC_GAME_FONT_VERSION，请在项目根目录 .env 中配置（模板见 .env.example）')
+    if not VERSION_RE.fullmatch(version):
+        raise ValueError('MC_GAME_FONT_VERSION 必须以字母或数字开头，且只能包含字母、数字、点、下划线和连字符')
+    return version
 
 
 def resolve_glyph_dir(explicit):
-    for candidate in ([explicit] if explicit else []) + list(glyph_dir_candidates()):
-        if candidate and os.path.isfile(os.path.join(candidate, 'glyph_00.png')):
-            return os.path.abspath(candidate)
+    raw = (explicit or '').strip()
+    if not raw:
+        return None
+    candidate = os.path.abspath(os.path.join(ROOT, raw))
+    if os.path.isfile(os.path.join(candidate, 'glyph_00.png')):
+        return candidate
     return None
 
 
@@ -274,7 +291,7 @@ def build_glyph(pixels, scale, mode):
     return pen.glyph(), advance
 
 
-def build_font(glyph_dir, output, ttf_path):
+def build_font(glyph_dir, output, ttf_path, version):
     started = time.time()
     pages = list(range(0x00, 0xD8)) + list(range(0xF9, 0x100))
     glyphs = {'.notdef': TTGlyphPen(None).glyph()}
@@ -360,7 +377,7 @@ def build_font(glyph_dir, output, ttf_path):
     fb.setupNameTable({
         'familyName': 'MC Game',
         'styleName': 'Regular',
-        'uniqueFontIdentifier': 'MCGame-26.71',
+        'uniqueFontIdentifier': 'MCGame-%s' % version,
         'fullName': 'MC Game',
         'psName': 'MCGame-Regular',
         'version': 'Version 1.0',
@@ -412,18 +429,38 @@ def build_font(glyph_dir, output, ttf_path):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='生成游戏度量字体 mc-game-26.71.woff2')
+    load_dotenv(os.path.join(ROOT, '.env'))
+    parser = argparse.ArgumentParser(description='生成游戏度量字体 public/fonts/mc-game-<版本>.woff2')
     parser.add_argument('--glyph-dir', default=os.environ.get('MC_GLYPH_DIR'),
-                        help='glyph_XX.png 所在目录，默认读 MC_GLYPH_DIR 或常见候选路径')
-    parser.add_argument('--output', default=DEFAULT_OUTPUT, help='WOFF2 输出路径')
-    parser.add_argument('--ttf', default=DEFAULT_TTF, help='中间 TTF 缓存路径（不提交）')
+                        help='glyph_XX.png 所在目录，默认读根目录 .env 的 MC_GLYPH_DIR')
+    parser.add_argument('--version', default=os.environ.get('MC_GAME_FONT_VERSION'),
+                        help='产物版本号，默认读根目录 .env 的 MC_GAME_FONT_VERSION')
+    parser.add_argument('--output', default=None,
+                        help='WOFF2 输出路径，默认 public/fonts/mc-game-<版本>.woff2')
+    parser.add_argument('--ttf', default=None,
+                        help='中间 TTF 缓存路径（不提交），默认随版本号放在 node_modules/.cache/lonzovtool/')
     args = parser.parse_args(argv)
+
+    try:
+        version = resolve_version(args.version)
+    except ValueError as error:
+        print('[game-font] %s' % error, file=sys.stderr)
+        return 1
+
+    output = args.output or os.path.join(ROOT, 'public', 'fonts', 'mc-game-%s.woff2' % version)
+    ttf = args.ttf or os.path.join(ROOT, 'node_modules', '.cache', 'lonzovtool', 'mc-game-%s.ttf' % version)
 
     glyph_dir = resolve_glyph_dir(args.glyph_dir)
     if glyph_dir is None:
-        print('[game-font] 未找到字形资源包（可用 MC_GLYPH_DIR 指定），跳过生成', file=sys.stderr)
+        raw = (args.glyph_dir or '').strip()
+        if raw:
+            print('[game-font] MC_GLYPH_DIR 指向的目录缺少 glyph_00.png：%s'
+                  % os.path.abspath(os.path.join(ROOT, raw)), file=sys.stderr)
+        else:
+            print('[game-font] 未配置 MC_GLYPH_DIR，请在项目根目录 .env 中配置字形资源目录（模板见 .env.example）',
+                  file=sys.stderr)
         return 2
-    build_font(glyph_dir, os.path.abspath(args.output), os.path.abspath(args.ttf))
+    build_font(glyph_dir, os.path.abspath(output), os.path.abspath(ttf), version)
     return 0
 
 

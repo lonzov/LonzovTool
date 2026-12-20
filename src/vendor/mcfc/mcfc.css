@@ -22,7 +22,8 @@
 
 @font-face {
     font-family: 'MC Game';
-    src: url("/fonts/mc-game-26.71.woff2") format('woff2');
+    /* 版本占位符由 vite.config.js 按根目录 .env 的 MC_GAME_FONT_VERSION 替换，保持与构建产物同名 */
+    src: url("/fonts/mc-game-__MC_GAME_FONT_VERSION__.woff2") format('woff2');
     font-display: swap;
 }
 

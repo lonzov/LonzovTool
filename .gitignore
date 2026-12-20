@@ -40,6 +40,9 @@ __screenshots__/
 *.timestamp-*-*.mjs
 
 # Project
+.env
+.env.*
+!.env.example
 .claude/
 v2/
 deploy.config.json

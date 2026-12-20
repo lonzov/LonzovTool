@@ -287,7 +287,7 @@ src:
   vendor:
     mcfc:
       mcfc.js: Minecraft 格式化代码渲染库（MIT），用于 T显编辑器 § 颜色与样式渲染，已按基岩版预览去掉 Java 描边
-      mcfc.css: MCFC 渲染库样式与预览字体声明（MC Game / MC Symbols）
+      mcfc.css: MCFC 渲染库样式与预览字体声明（MC Game / MC Symbols；游戏字体版本占位符由 Vite 按 .env 注入）
       LICENSE: MCFC 库 MIT 许可证
   router:
     index.js: Vue Router 路由配置，包含 NProgress 集成、SEO meta 映射、登录与提权回跳参数的同源校验、账号中心与控制的访问守卫与 @vueuse/head 动态更新
@@ -321,7 +321,7 @@ public:
   logos/: 首页工具卡片 Logo 图片
   img/: 图片资源
   sprites/: Minecraft Unicode 精灵图（glyph_E0.png / glyph_E1.png 源图 + glyph-pack.png 构建产物）与表情短代码映射 emoticons.json
-  fonts/: 自定义字体文件（mc-game-26.71.woff2 / mc-symbols.woff2 / harmonyos-hollow.woff2），游戏字体文件名带资源包版本用于绕过 SW 的 CacheFirst 长期缓存
+  fonts/: 自定义字体文件（mc-game-<版本>.woff2 / mc-symbols.woff2 / harmonyos-hollow.woff2），游戏字体版本取自 .env 并用文件名绕过 SW 的 CacheFirst 长期缓存
   .well-known/assetlinks.json: Android 数字资产链接验证文件
   agent/: 构建期生成的 AI 文档（sync-agent-docs.js 输出，不参与 git），索引与分篇均为可直接抓取的 Markdown
   llms.txt: 构建期生成的站点 AI 文档发现入口，指向 agent/plugin-dev/index.md
@@ -334,21 +334,23 @@ docs:
 examples:
   README.md: 市场示例插件的上架与更新步骤
   hello.world.js: 市场「示例插件」源码，同时作为插件开发文档的起步框架
+.env.example: 环境配置模板，复制为 .env 后填写外部字体路径与游戏字体版本号（.env 不参与 git）
 deploy.config.example.json: 部署配置模板，复制为 deploy.config.json 后填写服务器信息（不参与 git）
 AGENTS.md: AI 协作规则（核心原则、开发规范、Git 规范、设计规范、接口集成规范），CLAUDE.md 以 @ 导入指向本文件
 LICENSES/: 被译入/内置的第三方代码的许可证全文，按 REUSE 规范以 SPDX 标识符命名；完整 vendored 的库（如 src/vendor/mcfc）许可证随代码放在各自目录内
 scripts:
+  env.js: 构建脚本与 Vite 配置共用：读取根目录 .env 并校验 MC_GAME_FONT_VERSION
   route-list.js: 共享模块：从路由配置自动提取所有公开页面路径
   generate-seo.js: SEO 文件生成脚本，输出 sitemap.xml 和 robots.txt，并排除控制台、账号中心与开发者页
   reorder-head.js: 构建后脚本：把 unhead 注入的 SEO/社媒 meta 搬到 </title> 之后，避免排在样式与脚本之后
   minify-sw.js: Service Worker 压缩脚本，构建流程中使用
   fetch-snapshot.js: 预构建脚本，从接口拉取站点动态数据覆盖 src/data/ 下的快照文件；接口不可达时沿用已有快照，始终不阻断构建
   sync-logos.js: 预构建脚本：把后端 /uploads/logos 同步为 public/uploads/logos，接口不可达时沿用已有文件
-  subset-hollow-font.js: 预构建脚本，从系统 HarmonyOS_Sans_SC_Bold.ttf 提取描边文字字形，子集化为 woff2 到 public/fonts/
+  subset-hollow-font.js: 预构建脚本，从 .env 的 HARMONY_FONT_PATH 指向的 HarmonyOS_Sans_SC_Bold.ttf 提取描边文字字形，子集化为 woff2 到 public/fonts/
   sync-agent-docs.js: 预构建脚本，把插件开发文档转换为可直接抓取的 Markdown（public/agent/plugin-dev）并生成 llms.txt
   deploy.js: 部署脚本，SSH 上传构建产物到服务器并原子替换站点目录（pnpm deploy）
   build-glyph-sprites.cjs: 预构建脚本，从 Minecraft 风格字形 PNG 自动检测非空字符并打包为紧凑雪碧图+码点映射与表情短代码 JSON
   build-symbol-font.js: 预构建脚本，调用下面的 .py 生成特殊符号字体，无 Python 时跳过并沿用已有产物
   build-symbol-font.py: 从上面两张字形图生成特殊符号字体 public/fonts/mc-symbols.woff2，供 T显预览做字体回退
-  build-game-font.js: 预构建脚本，调用下面的 .py 生成游戏字形度量字体，无 Python 或资源包时跳过并沿用已有产物
-  build-game-font.py: 从基岩版 glyph 表生成 public/fonts/mc-game-<版本>.woff2，按实测度量写入逐字步进与居中偏移
+  build-game-font.js: 预构建脚本，读取 .env 的 MC_GLYPH_DIR 与 MC_GAME_FONT_VERSION，调用下面的 .py 生成游戏字形度量字体，无 Python 或资源包时跳过并沿用已有产物
+  build-game-font.py: 从基岩版 glyph 表生成 public/fonts/mc-game-<版本>.woff2，按实测度量写入逐字步进与居中偏移，版本号读 .env 或参数

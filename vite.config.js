@@ -5,6 +5,10 @@ import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import vueDevTools from 'vite-plugin-vue-devtools'
 import { themeCssText } from './src/theme/tokens.js'
+import { loadProjectEnv, readGameFontVersion } from './scripts/env.js'
+
+const PROJECT_ROOT = fileURLToPath(new URL('.', import.meta.url))
+loadProjectEnv(PROJECT_ROOT)
 
 /**
  * 把设计 token 生成的 CSS 注入 index.html。
@@ -33,6 +37,24 @@ function injectThemeTokens() {
   }
 }
 
+const GAME_FONT_VERSION_TOKEN = '__MC_GAME_FONT_VERSION__'
+
+/**
+ * mcfc.css 的 @font-face 需要与 .env 配置的游戏字体版本同名：
+ * 构建产物文件名由 build-game-font.js 生成，这里只替换样式里的占位符。
+ */
+function injectGameFontVersion() {
+  const version = readGameFontVersion()
+  return {
+    name: 'inject-game-font-version',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!id.split('?')[0].endsWith('.css') || !code.includes(GAME_FONT_VERSION_TOKEN)) return
+      return { code: code.replaceAll(GAME_FONT_VERSION_TOKEN, version), map: null }
+    },
+  }
+}
+
 /**
  * 错误上报的 release 标识：有 git 时用提交号，构建环境没有 git 时退回 package.json 版本。
  * Umami 的错误追踪按 release 过滤，用来判断"哪个版本开始报错、修复后是否消失"。
@@ -40,7 +62,7 @@ function injectThemeTokens() {
 function appRelease() {
   try {
     const sha = execSync('git rev-parse --short HEAD', {
-      cwd: fileURLToPath(new URL('.', import.meta.url)),
+      cwd: PROJECT_ROOT,
       stdio: ['ignore', 'pipe', 'ignore'],
     })
       .toString()
@@ -103,6 +125,7 @@ function injectErrorContext({ release }) {
 export default defineConfig({
   plugins: [
     injectThemeTokens(),
+    injectGameFontVersion(),
     injectErrorContext({ release: appRelease() }),
     vue(),
     vueDevTools(),
