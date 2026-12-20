@@ -37,10 +37,12 @@
 | `category`    | string   |      | 分类，缺省显示「生成器」                                                           |
 | `tags`        | string[] |      | 最多6个，每个最多20字                                                              |
 | `fields`      | object[] |      | 参数表单，见下一节                                                                 |
-| `textInput`   | boolean  |      | 运行弹窗是否显示输入文本框，缺省 `true`；插件不用 `input.text` 时设为 `false`      |
+| `textInput`   | boolean  |      | 运行弹窗是否显示「输入文本」框，缺省 `true`；控制 `input.text` 是否可查看和编辑    |
 | `entry`       | string   |      | 仅zip：入口脚本相对路径，默认 `index.js`                                           |
 | `license`     | string   |      | `closed` / `no-modify` / `metadata-open` / `open-attribution` / `open`             |
 | `changelog`   | string   |      | 仅zip：更新日志的相对路径，必须以 `.md` 结尾                                       |
+
+> `textInput` 控制的「输入文本」框装的是 `input.text`：从编辑器文本元素或编辑弹窗打开时自动填入元素当前文本，用户可临时修改后再生成；从已安装列表直接运行则为空。模板、展示等不读取原文本的插件建议设为 `false` 隐藏此框；隐藏后 `input.text` 仍会传入原文本，只是界面不可查看或修改。
 
 ---
 
