@@ -42,6 +42,9 @@ const styleMap = {
     'o': 'font-style: italic;',
 }
 
+// MC Game 只有常规字重，浏览器合成粗体不会改变步进；基岩版粗体按每字符（含空格）额外加 1 个游戏像素
+const BOLD_ADVANCE_EM = '0.0625em'
+
 // §k 随机字符池：按游戏字体的真实步进（基准像素）分组，同组互换不会改变行宽
 const charPools = {
     'charWidth3': "!'|",
@@ -102,18 +105,20 @@ function getRandomChar(baseChar) {
  */
 export function parseMinecraftText(text, defaultColor = '#FFFFFF', initialState = null) {
     const container = document.createElement('span')
-    let currentColor, currentStyles, obfuscated, currentHex
+    let currentColor, currentStyles, obfuscated, currentHex, bold
 
     if (initialState) {
         currentColor = initialState.currentColor
         currentStyles = initialState.currentStyles
         obfuscated = initialState.obfuscated
         currentHex = initialState.currentHex || defaultColor
+        bold = Boolean(initialState.bold)
     } else {
         currentColor = `color: ${defaultColor};`
         currentStyles = ''
         obfuscated = false
         currentHex = defaultColor
+        bold = false
     }
 
     for (let i = 0; i < text.length; i++) {
@@ -126,11 +131,13 @@ export function parseMinecraftText(text, defaultColor = '#FFFFFF', initialState 
                 // 颜色样式只覆盖颜色，不重置非颜色样式（§l/§o/§k），让样式可以被继承
             } else if (styleMap[code]) {
                 currentStyles += styleMap[code]
+                if (code === 'l') bold = true
             } else if (code === 'r') {
                 currentColor = `color: ${defaultColor};`
                 currentStyles = ''
                 obfuscated = false
                 currentHex = defaultColor
+                bold = false
             } else if (code === 'k') {
                 obfuscated = true
             }
@@ -148,6 +155,7 @@ export function parseMinecraftText(text, defaultColor = '#FFFFFF', initialState 
         if (text[i] === ' ') {
             const spaceSpan = document.createElement('span')
             spaceSpan.textContent = ' '
+            if (bold) spaceSpan.style.marginRight = BOLD_ADVANCE_EM
             container.appendChild(spaceSpan)
             continue
         }
@@ -156,6 +164,7 @@ export function parseMinecraftText(text, defaultColor = '#FFFFFF', initialState 
         const innerSpan = document.createElement('span')
 
         outerSpan.style.cssText = 'display: inline-block;'
+        if (bold) outerSpan.style.marginRight = BOLD_ADVANCE_EM
         innerSpan.style.cssText = currentColor + currentStyles
 
         if (obfuscated) {
@@ -172,7 +181,7 @@ export function parseMinecraftText(text, defaultColor = '#FFFFFF', initialState 
     }
 
     // 将最终状态挂到 DOM 元素上，供调用方获取
-    container._finalState = { currentColor, currentStyles, obfuscated, currentHex }
+    container._finalState = { currentColor, currentStyles, obfuscated, currentHex, bold }
     return container
 }
 
