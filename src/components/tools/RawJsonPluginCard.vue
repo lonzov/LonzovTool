@@ -8,6 +8,7 @@ import {
   ArrowUpload24Regular,
   Checkmark12Regular,
   Delete24Regular,
+  Document16Regular,
   MoreHorizontal20Filled,
   Play12Regular,
   PuzzlePiece24Filled,
@@ -26,7 +27,7 @@ const props = defineProps({
   hasUpdate: { type: Boolean, default: false },
   /** 市场条目的本地状态：install / installed / update */
   marketAction: { type: String, default: 'install' },
-  /** 已安装但不在当前市场列表里（本地导入或已下架） */
+  /** 本地导入（没有 marketKey）：左上角显示「本地」角标 */
   localImport: { type: Boolean, default: false },
   /** 已安装且当前绑定着本地调试来源：左上角角标改为绿色「调试」 */
   debugging: { type: Boolean, default: false },
@@ -36,7 +37,7 @@ const props = defineProps({
   showChangelog: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['primary', 'run', 'remove', 'toggle', 'submit', 'update', 'download', 'changelog'])
+const emit = defineEmits(['primary', 'run', 'remove', 'toggle', 'submit', 'update', 'download', 'changelog', 'detail'])
 
 const bytesLabel = computed(() => {
   const bytes = Number(props.plugin.bytes ?? props.plugin.size) || 0
@@ -190,7 +191,11 @@ function menuIcon(component, color) {
 }
 
 const menuOptions = computed(() => {
-  const options = []
+  const options = [{
+    label: '查看详情',
+    key: 'detail',
+    icon: menuIcon(Document16Regular),
+  }]
   if (props.hasUpdate) {
     options.push({ label: '更新到最新版', key: 'update', icon: menuIcon(ArrowSync24Regular) })
   }
@@ -217,8 +222,15 @@ const menuOptions = computed(() => {
   return options
 })
 
+const marketMenuOptions = [{
+  label: '查看详情',
+  key: 'detail',
+  icon: menuIcon(Document16Regular),
+}]
+
 function onMenuSelect(key) {
-  if (key === 'update') emit('update')
+  if (key === 'detail') emit('detail')
+  else if (key === 'update') emit('update')
   else if (key === 'download') emit('download')
   else if (key === 'submit') emit('submit')
   else if (key === 'remove') emit('remove')
@@ -324,15 +336,42 @@ const runLabel = computed(() => (
         </span>
       </div>
 
+      <div v-if="mode === 'market'" class="plugin-card-actions">
+        <NDropdown
+          trigger="click"
+          placement="bottom-end"
+          :options="marketMenuOptions"
+          @select="onMenuSelect"
+        >
+          <AppButton
+            class="plugin-card-more"
+            variant="text"
+            size="xs"
+            icon-only
+            :icon="MoreHorizontal20Filled"
+            label="插件操作"
+          />
+        </NDropdown>
+        <AppButton
+          class="plugin-card-action"
+          variant="solid"
+          size="sm"
+          icon-only
+          :icon="marketIcon"
+          :label="marketAriaLabel"
+          :disabled="marketAction === 'installed'"
+          :loading="busy"
+          @click="emit('primary')"
+        />
+      </div>
       <AppButton
-        v-if="mode === 'draft' || mode === 'market'"
+        v-else-if="mode === 'draft'"
         class="plugin-card-action"
         variant="solid"
         size="sm"
         icon-only
-        :icon="mode === 'draft' ? ArrowDownload16Filled : marketIcon"
-        :label="mode === 'draft' ? `安装「${plugin.name}」` : marketAriaLabel"
-        :disabled="mode === 'market' && marketAction === 'installed'"
+        :icon="ArrowDownload16Filled"
+        :label="`安装「${plugin.name}」`"
         :loading="busy"
         @click="emit('primary')"
       />
@@ -483,6 +522,21 @@ const runLabel = computed(() => (
   padding: 0;
   border-radius: var(--radius-xs);
 }
+.plugin-card-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+}
+.plugin-card-more {
+  width: 25px;
+  height: 25px;
+  min-width: 25px;
+  padding: 0;
+  border-radius: var(--radius-xs);
+  color: var(--muted-foreground);
+}
+.plugin-card-more:hover:not(:disabled) { color: var(--foreground); }
 .plugin-icon {
   display: inline-flex;
   align-items: center;

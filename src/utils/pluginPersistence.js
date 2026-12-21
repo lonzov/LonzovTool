@@ -89,6 +89,7 @@ function normalizeFieldValue(field, value) {
     return (field.options || []).some(option => option.value === value) ? value : undefined
   }
   if (field.type === 'number') {
+    if (value === null || value === undefined || value === '') return null
     const number = Number(value)
     return Number.isFinite(number) ? number : undefined
   }
@@ -151,6 +152,8 @@ export function loadPersistedFieldOptions(plugin) {
   const options = {}
   for (const field of plugin.fields) {
     if (field.persist !== true) continue
+    // 未保存过的字段不覆盖默认值；保存过 null（清空）的字段才会恢复成 null
+    if (!Object.prototype.hasOwnProperty.call(stored, field.key)) continue
     const value = normalizeFieldValue(field, stored[field.key])
     if (value !== undefined) options[field.key] = value
   }

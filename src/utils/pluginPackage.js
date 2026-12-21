@@ -29,12 +29,14 @@ function isZip(buffer) {
   return head.length >= 4 && head[0] === 0x50 && head[1] === 0x4b
 }
 
-/** 图标裁成正方形缩略图，避免把整张图塞进 IndexedDB 与卡片 DOM */
-async function toIconDataUrl(entry) {
+/**
+ * 把图标字节裁成正方形缩略图，避免把整张图塞进 IndexedDB 与卡片 DOM。
+ * 尺寸超限时抛出可展示错误，其余解码失败返回空串，由调用方决定是否忽略。
+ */
+export async function iconDataUrlFromBytes(bytes, mimeType = 'image/png') {
   if (typeof createImageBitmap !== 'function' || typeof document === 'undefined') return ''
   try {
-    const bytes = await zipEntryBytes(entry, 512 * 1024)
-    const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }))
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: mimeType }))
     if (bitmap.width > 2048 || bitmap.height > 2048) {
       bitmap.close?.()
       throw new Error('图标尺寸过大（上限 2048 × 2048）')
@@ -52,6 +54,16 @@ async function toIconDataUrl(entry) {
   } catch (error) {
     if (error?.message?.includes('图标尺寸过大')) throw error
     // 图标缺失或解码失败不影响插件本身
+    return ''
+  }
+}
+
+async function toIconDataUrl(entry) {
+  try {
+    const bytes = await zipEntryBytes(entry, 512 * 1024)
+    return await iconDataUrlFromBytes(bytes)
+  } catch (error) {
+    if (error?.message?.includes('图标尺寸过大')) throw error
     return ''
   }
 }

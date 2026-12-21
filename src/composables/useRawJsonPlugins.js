@@ -161,20 +161,21 @@ export async function initPluginStore() {
 }
 
 // ========== 查询 ==========
-export function findInstalledPlugin(idOrIdentity) {
-  const key = String(idOrIdentity ?? '')
+/**
+ * 按插件身份精确查找。本地导入用 manifest.id，市场安装用完整 plugin_key，
+ * 两种来源可以共用同一个 manifest.id，绝不能按 id 猜测归属。
+ */
+export function findInstalledPlugin(identity) {
+  const key = String(identity ?? '')
   if (!key) return null
-  const byIdentity = pluginList.value.find(plugin => pluginIdentity(plugin) === key)
-  if (byIdentity) return byIdentity
-  // 只有 id 唯一命中时才回退：本地与市场插件可能共用 plugin_id，不能靠顺序猜
-  const byId = pluginList.value.filter(plugin => plugin.id === key)
-  return byId.length === 1 ? byId[0] : null
+  return pluginList.value.find(plugin => pluginIdentity(plugin) === key) || null
 }
 
 // ========== 安装 / 卸载 ==========
 /**
  * 安装或覆盖插件。
- * 同 id 已存在且未显式覆盖时返回 { needsConfirm: true }，由界面决定是否提示。
+ * 同一身份已存在且未显式覆盖时返回 { needsConfirm: true }，由界面决定是否提示。
+ * 市场安装用完整 plugin_key 作身份，本地导入用 manifest.id，两者互不覆盖。
  * @param {{ manifest: object, source: string, iconUrl?: string, fileName?: string, bytes?: number }} draft
  * @param {{ overwrite?: boolean, identity?: string, marketKey?: string, preserveOrder?: boolean }} [options]
  */
@@ -189,12 +190,8 @@ export async function installPlugin(draft, { overwrite = false, identity = '', m
   if (!existing && pluginList.value.length >= MAX_INSTALLED_PLUGINS) {
     throw new Error(`已安装插件过多（上限 ${MAX_INSTALLED_PLUGINS} 个），请先卸载不再使用的插件`)
   }
-  // 旧版市场插件没有完整身份：首次从市场更新时把旧记录替换掉，避免同 id 出现两份
-  const legacy = installedIdentity !== localId
-    ? pluginList.value.find(item => item.id === localId && !item.marketKey && pluginIdentity(item) === localId)
-    : null
-  const previous = existing || legacy
-  const keepPlace = preserveOrder && Boolean(previous) && pluginIdentity(previous) === installedIdentity
+  const previous = existing
+  const keepPlace = preserveOrder && Boolean(previous)
 
   const meta = toStorable({
     ...draft.manifest,
@@ -244,16 +241,7 @@ export async function installPlugin(draft, { overwrite = false, identity = '', m
       pluginList.value = [meta, ...pluginList.value]
     }
   } else {
-    pluginList.value = [meta, ...pluginList.value.filter(item => (
-      pluginIdentity(item) !== installedIdentity
-      && (!legacy || pluginIdentity(item) !== pluginIdentity(legacy))
-    ))]
-  }
-  if (legacy) {
-    try {
-      await store.removeItem(PREFIX_DATA + pluginIdentity(legacy))
-      await store.removeItem(PREFIX_META + pluginIdentity(legacy))
-    } catch { /* 新记录已落盘，旧键清理失败不影响运行 */ }
+    pluginList.value = [meta, ...pluginList.value.filter(item => pluginIdentity(item) !== installedIdentity)]
   }
   broadcastPluginListChange()
   return { meta }

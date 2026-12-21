@@ -13,18 +13,20 @@ import {
 import AppButton from '../ui/AppButton.vue'
 import RawJsonPluginCard from './RawJsonPluginCard.vue'
 import RawJsonPluginChangelogModal from './RawJsonPluginChangelogModal.vue'
+import RawJsonPluginDetailModal from './RawJsonPluginDetailModal.vue'
 import { confirmDialog } from '../../composables/useConfirm.js'
 import { useMobileSheet } from '../../composables/useMobileSheet.js'
 import { compareVersions } from '../../utils/pluginRuntime.js'
 import { buildPluginZip, downloadBlob } from '../../utils/pluginZip.js'
 import {
   pluginList, pluginTab, pluginDraft, pluginImportError, pluginInstalling, showPluginDrawer,
-  pluginStorageFallback, clearPluginDraft, closePluginDrawer, findInstalledPlugin, getPluginSource,
-  initPluginStore, installPlugin, isMarketInstalledPlugin, openPluginRun,
+  pluginStorageFallback, clearPluginDraft, closePluginDrawer, getPluginSource,
+  initPluginStore, installPlugin, openPluginRun,
   pluginIdentity, setPluginDraftFromFile, setPluginEnabled, uninstallPlugin,
 } from '../../composables/useRawJsonPlugins.js'
 import {
-  checkMarketUpdates, clampPluginChangelog, fetchMarket, installMarketPlugin, loadMarketPage,
+  checkMarketUpdates, clampPluginChangelog, fetchMarket, installMarketPlugin, invalidateMarketRequests,
+  loadMarketPage,
   MARKET_PAGE_SIZE, marketActionFor,
   marketCategories, marketCategory, marketEntryForInstalled, marketError, marketItems, marketLoaded,
   marketLoading, marketPage, marketQuery, marketTag, marketTags, marketTotal,
@@ -142,14 +144,28 @@ const filterOptions = computed(() => [
 ])
 let searchTimer = null
 
+/** 取消尚未发出的防抖搜索；它占用的加载态也一并释放，避免骨架屏卡住 */
+function cancelSearchTimer() {
+  if (searchTimer === null) return
+  clearTimeout(searchTimer)
+  searchTimer = null
+  marketLoading.value = false
+}
+
 function onSearchInput() {
   clearTimeout(searchTimer)
+  searchTimer = null
+  invalidateMarketRequests()
   marketPage.value = 1
   marketLoading.value = true
-  searchTimer = setTimeout(() => loadMarketPage({ page: 1 }).catch(() => {}), 300)
+  searchTimer = setTimeout(() => {
+    searchTimer = null
+    loadMarketPage({ page: 1 }).catch(() => {})
+  }, 300)
 }
 
 function onFilterChange() {
+  cancelSearchTimer()
   marketPage.value = 1
   loadMarketPage({ page: 1 }).catch(() => {})
 }
@@ -171,6 +187,7 @@ function onFilterSelect(value) {
 }
 
 function onPageChange(page) {
+  cancelSearchTimer()
   marketPage.value = page
   loadMarketPage({ page }).catch(() => {})
 }
@@ -179,20 +196,18 @@ function marketKeyOf(plugin) {
   return pluginIdentity(plugin)
 }
 
-/** 只有市场里找不到同名本地 id 的插件才算纯本地导入；旧安装记录没有 marketKey 时也能判断 */
+/** 来源只看安装时写入的 marketKey，不再借助当前市场列表或同名 id 推断 */
 function isLocalImport(plugin) {
-  if (plugin.marketKey) return false
-  return !marketItems.value.some(item => item.plugin_id === plugin.id)
+  return !plugin.marketKey
 }
 
-/** 市场安装：新记录靠 marketKey；旧记录没有时，市场目录里有同名条目也按市场安装处理 */
 function isMarketInstalled(plugin) {
-  if (isMarketInstalledPlugin(plugin)) return true
-  return marketLoaded.value && !isLocalImport(plugin)
+  return Boolean(plugin.marketKey)
 }
 
-/** 已安装卡片补全市场作者信息；旧安装记录没有 marketKey 时按唯一同名回退 */
+/** 市场安装的插件补全市场作者与标签；本地导入不借用同名市场条目 */
 function installedCard(plugin) {
+  if (!plugin.marketKey) return plugin
   const remote = marketEntryForInstalled(plugin)
   if (!remote) return plugin
   return {
@@ -205,6 +220,7 @@ function installedCard(plugin) {
 
 function onShowChange(visible) {
   if (!visible) {
+    cancelSearchTimer()
     closePluginDrawer()
     return
   }
@@ -212,17 +228,39 @@ function onShowChange(visible) {
   fetchMarket().catch(() => {})
 }
 
-// 程序化打开抽屉不会触发 update:show，这里补拉一次市场，保证本地导入标记与更新提示能及时判断
+// 程序化打开抽屉不会触发 update:show，这里补拉一次市场；每次打开都按版本号校验是否需要回源
 watch(showPluginDrawer, (visible) => {
-  if (visible && !marketLoaded.value) fetchMarket().catch(() => {})
+  if (visible) {
+    fetchMarket().catch(() => {})
+    return
+  }
+  cancelSearchTimer()
+  closeDetail()
 })
 
 watch(pluginTab, (tab) => {
-  if (tab === 'discover' && !marketLoaded.value) fetchMarket().catch(() => {})
+  if (tab === 'discover') fetchMarket().catch(() => {})
 })
 
+const showDetailModal = ref(false)
+const detailTarget = ref(null)
+
+function openDetail(plugin) {
+  detailTarget.value = plugin
+  showDetailModal.value = true
+}
+
+function closeDetail() {
+  showDetailModal.value = false
+  detailTarget.value = null
+}
+
+function onDetailShowChange(visible) {
+  showDetailModal.value = visible
+}
+
 onMounted(() => refreshPluginDebugSupport())
-onBeforeUnmount(() => clearTimeout(searchTimer))
+onBeforeUnmount(() => cancelSearchTimer())
 
 function pickFile() {
   const input = fileInput.value
@@ -263,7 +301,8 @@ async function onDrop(event) {
 async function doInstall() {
   const draft = pluginDraft.value
   if (!draft) return
-  const existing = findInstalledPlugin(draft.manifest.id)
+  // 本地导入只对应本地身份；市场安装的同 id 记录是另一份插件，不能被这里当成旧版覆盖
+  const existing = pluginList.value.find(plugin => pluginIdentity(plugin) === draft.manifest.id) || null
   if (existing) {
     const order = compareVersions(draft.manifest.version, existing.version)
     const verb = order > 0 ? '升级' : order < 0 ? '降级' : '覆盖'
@@ -399,9 +438,10 @@ async function updateInstalledPlugin(plugin) {
 }
 
 async function refreshMarket() {
+  cancelSearchTimer()
   try {
     const result = await refreshMarketVersion()
-    if (!result.changed) message.success('已是最新版本')
+    if (!result.changed && !result.stale) message.success('已是最新版本')
   } catch (error) {
     message.error(error?.message || '刷新失败，请稍后重试')
   }
@@ -430,9 +470,9 @@ async function downloadPlugin(plugin) {
       const [ownerUid, ...rest] = String(plugin.marketKey).split('/')
       const localId = rest.join('/')
       try {
-        // 公开只读接口，匿名可用；下载包里的日志同样受 5 KB 上限约束
+        // 公开只读接口，匿名可用；版本号进入 URL 避免 CDN/浏览器缓存给出旧版日志，正文同样受 5 KB 上限约束
         const payload = await accountFetch(
-          `/api/v1/plugins/${encodeURIComponent(ownerUid)}/${encodeURIComponent(localId)}/changelog`,
+          `/api/v1/plugins/${encodeURIComponent(ownerUid)}/${encodeURIComponent(localId)}/changelog?v=${encodeURIComponent(plugin.version || '')}`,
           { timeoutMs: 10_000 },
         )
         changelog = clampPluginChangelog(payload?.changelog)
@@ -589,6 +629,7 @@ async function submitPlugin(plugin) {
                 :show-changelog="marketActionFor(item) === 'update' && item.has_changelog"
                 @primary="installFromMarket(item)"
                 @changelog="openChangelog(item)"
+                @detail="openDetail(item)"
               />
             </div>
 
@@ -599,6 +640,7 @@ async function submitPlugin(plugin) {
               :page-size="MARKET_PAGE_SIZE"
               :item-count="marketTotal"
               :page-slot="5"
+              :disabled="marketLoading"
               size="small"
               @update:page="onPageChange"
             />
@@ -654,7 +696,7 @@ async function submitPlugin(plugin) {
 
             <div class="plugin-notice">
               <NIcon :component="Info16Regular" :size="14" class="plugin-notice-icon" />
-              <span>插件在独立线程中运行，无法操作页面或读取编辑器数据；仍请只安装可信来源的插件。</span>
+              <span>插件在隔离沙箱中运行，无法访问页面 DOM、登录凭证或本地存储，但仍会收到你传入的文本与参数；请只安装可信来源的插件。</span>
             </div>
 
             <p class="plugin-hint">
@@ -807,7 +849,7 @@ async function submitPlugin(plugin) {
                 :plugin="installedCard(plugin)"
                 :enabled="plugin.enabled !== false"
                 :has-update="marketUpdates.has(pluginIdentity(plugin))"
-                :local-import="marketLoaded && isLocalImport(plugin)"
+                :local-import="isLocalImport(plugin)"
                 :debugging="isDebuggingPlugin(plugin)"
                 :market-installed="isMarketInstalled(plugin)"
                 :show-changelog="marketUpdates.has(pluginIdentity(plugin)) && Boolean(marketUpdates.get(pluginIdentity(plugin))?.has_changelog)"
@@ -819,6 +861,7 @@ async function submitPlugin(plugin) {
                 @submit="submitPlugin(plugin)"
                 @remove="doRemove(plugin)"
                 @toggle="value => togglePlugin(plugin, value)"
+                @detail="openDetail(installedCard(plugin))"
               />
             </div>
 
@@ -835,6 +878,12 @@ async function submitPlugin(plugin) {
     v-model:show="showChangelogModal"
     :plugin-key="changelogTarget?.pluginKey || ''"
     :version="changelogTarget?.version || ''"
+  />
+
+  <RawJsonPluginDetailModal
+    :show="showDetailModal"
+    :plugin="detailTarget"
+    @update:show="onDetailShowChange"
   />
 </template>
 

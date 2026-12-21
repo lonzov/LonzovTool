@@ -89,7 +89,7 @@ watch(showPluginSubmit, (visible) => {
     icon: target?.iconUrl || '',
   }
   tagsText.value = form.value.tags.join('，')
-})
+}, { immediate: true })
 
 function pickIcon() {
   const input = fileInput.value
@@ -194,7 +194,7 @@ async function doSubmit() {
     </div>
 
     <div v-else-if="submitAccessState === 'error'" class="ps-state">
-      <p class="ps-state-title">无法确认登录状态</p>
+      <p class="ps-state-title">无法打开提交窗口</p>
       <p class="ps-state-desc">{{ submitError || '请稍后重试' }}</p>
       <AppButton variant="outline" size="sm" @click="retryAccess">重试</AppButton>
     </div>

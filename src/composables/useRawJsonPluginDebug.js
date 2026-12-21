@@ -1,8 +1,9 @@
 import { ref, watch } from 'vue'
 import {
-  PLUGIN_MAX_ENTRY_BYTES, PLUGIN_MAX_MANIFEST_BYTES, parsePluginFile, parsePluginSource,
+  PLUGIN_MAX_ENTRY_BYTES, PLUGIN_MAX_MANIFEST_BYTES, iconDataUrlFromBytes, parsePluginFile,
+  parsePluginSource,
 } from '../utils/pluginPackage.js'
-import { normalizeManifest } from '../utils/pluginRuntime.js'
+import { PLUGIN_CHANGELOG_MAX_BYTES, normalizeManifest } from '../utils/pluginRuntime.js'
 import {
   clearDebugBindingRecord, installPlugin, loadDebugBindingRecord, pluginIdentity, pluginList,
   saveDebugBindingRecord,
@@ -16,6 +17,13 @@ import {
 const POLL_INTERVAL_MS = 800
 const MAX_DIR_JS_FILES = 40
 const MAX_DEBUG_PACKAGE_BYTES = 8 * 1024 * 1024
+const MAX_ICON_BYTES = 512 * 1024
+const ICON_CANDIDATES = [
+  { name: 'icon.png', type: 'image/png' },
+  { name: 'icon.jpg', type: 'image/jpeg' },
+  { name: 'icon.jpeg', type: 'image/jpeg' },
+  { name: 'icon.webp', type: 'image/webp' },
+]
 const PERSIST_FAILED_NOTICE = '当前浏览器无法记住调试绑定，刷新页面后需要重新选择来源。'
 const RESTORE_INVALID_NOTICE = '上次的本地调试绑定已失效，请重新选择来源。'
 const UNINSTALLED_NOTICE = '关联插件已卸载，本地调试已断开。'
@@ -168,6 +176,62 @@ async function* listDirectoryEntries(dir) {
   }
 }
 
+/** 目录模式的更新日志：与 zip 包同一套规则（不存在、超 5 KB、空内容都报错） */
+async function readDirectoryChangelog(dir, manifest) {
+  const path = manifest.changelog
+  if (!path) return { state: '-', text: '', error: '' }
+  let file
+  try {
+    file = await getDirectoryFile(dir, path)
+  } catch (error) {
+    if (isPermissionError(error)) throw error
+    if (isMissingError(error)) {
+      return { state: `c:${path}:missing`, text: '', error: `清单指向的更新日志不存在：${path}` }
+    }
+    return { state: `c:${path}:error`, text: '', error: describeReadError(error) }
+  }
+  if (file.size > PLUGIN_CHANGELOG_MAX_BYTES) {
+    return {
+      state: `c:${path}:size:${file.size}:big`,
+      text: '',
+      error: '更新日志超过 5 KB，可只保留最近版本的日志',
+    }
+  }
+  const text = (await file.text()).trim()
+  if (!text) return { state: `c:${path}:empty`, text: '', error: '更新日志是空的' }
+  return { state: `c:${path}:${await digestText(text)}`, text, error: '' }
+}
+
+/** 目录模式根目录图标：与 zip 包同样限 512 KB，解码失败忽略、尺寸超限报错 */
+async function readDirectoryIcon(dir) {
+  for (const candidate of ICON_CANDIDATES) {
+    let file
+    try {
+      file = await getDirectoryFile(dir, candidate.name)
+    } catch (error) {
+      if (isPermissionError(error)) throw error
+      if (isMissingError(error)) continue
+      return {
+        state: `i:${candidate.name}:error`,
+        bytes: null,
+        type: candidate.type,
+        error: describeReadError(error),
+      }
+    }
+    if (file.size > MAX_ICON_BYTES) {
+      return {
+        state: `i:${candidate.name}:size:${file.size}:big`,
+        bytes: null,
+        type: candidate.type,
+        error: '图标文件过大（上限 512 KB）',
+      }
+    }
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    return { state: `i:${candidate.name}:${await digestBytes(bytes)}`, bytes, type: candidate.type, error: '' }
+  }
+  return { state: '-', bytes: null, type: '', error: '' }
+}
+
 async function readPackageDirectorySnapshot(dir, manifestFile, force) {
   if (manifestFile.size > PLUGIN_MAX_MANIFEST_BYTES) {
     return { key: `m:size:${manifestFile.size}:big`, error: 'manifest.json 过大（上限 64 KB）' }
@@ -202,18 +266,31 @@ async function readPackageDirectorySnapshot(dir, manifestFile, force) {
     return { key: `m:${manifestDigest}|e:${entryPath}:size:${entryFile.size}:big`, error: '入口文件过大（上限 2 MB）' }
   }
   const source = await entryFile.text()
-  const key = `m:${manifestDigest}|e:${entryPath}:${await digestText(source)}`
+  const changelogRead = await readDirectoryChangelog(dir, manifest)
+  const iconRead = await readDirectoryIcon(dir)
+  // 图标与日志状态一并进入指纹：只改这两个文件时也能触发重新解析与安装
+  const key = `m:${manifestDigest}|e:${entryPath}:${await digestText(source)}|${changelogRead.state}|${iconRead.state}`
   if (!force && key === lastAttemptKey) return { key, unchanged: true }
   if (!source.trim()) return { key, error: '入口文件是空的' }
+  if (changelogRead.error) return { key, error: changelogRead.error }
+  if (iconRead.error) return { key, error: iconRead.error }
+  let iconUrl = ''
+  if (iconRead.bytes) {
+    try {
+      iconUrl = await iconDataUrlFromBytes(iconRead.bytes, iconRead.type)
+    } catch (error) {
+      if (error?.message?.includes('图标尺寸过大')) return { key, error: error.message }
+    }
+  }
   return {
     key,
     draft: {
       manifest,
       source,
-      iconUrl: '',
+      iconUrl,
       fileName: dir.name || entryPath,
       bytes: entryFile.size,
-      changelog: '',
+      changelog: changelogRead.text,
     },
   }
 }
@@ -336,7 +413,7 @@ async function applyDraft(draft) {
   }
   const handleAtStart = activeHandle
   const { meta } = await installPlugin(draft, { overwrite: true, preserveOrder: true })
-  if (!handleAtStart || handleAtStart !== activeHandle) return
+  if (!handleAtStart || handleAtStart !== activeHandle) return false
   boundIdentity = pluginIdentity(meta)
   patchBinding({
     pluginId: boundIdentity,
@@ -349,6 +426,7 @@ async function applyDraft(draft) {
   await persistActiveBinding()
   pluginDebugIdentity.value = boundIdentity
   pluginDebugRevision.value += 1
+  return true
 }
 
 async function pollOnce(force = false) {
@@ -368,13 +446,20 @@ async function pollOnce(force = false) {
     }
     if (activeHandle !== handleAtStart || activeKind !== kindAtStart) return
     if (!snapshot || snapshot.unchanged) return
-    if (snapshot.key != null) lastAttemptKey = snapshot.key
     if (snapshot.error) {
+      // 解析错误记录指纹，文件改好前不反复解析（改文件后指纹变化再重试）
+      if (snapshot.key != null) lastAttemptKey = snapshot.key
       setBindingError(snapshot.error)
       return
     }
-    if (snapshot.draft) await applyDraft(snapshot.draft)
+    if (snapshot.draft) {
+      // 安装成功才记录指纹：写入失败（如存储配额、清单冲突）时下一轮自动重试
+      const applied = await applyDraft(snapshot.draft)
+      lastAttemptKey = applied && snapshot.key != null ? snapshot.key : ''
+    }
   } catch (error) {
+    // 失败时清掉旧指纹：读取或写入故障恢复后，即使文件与上次成功版本相同也能重新同步
+    lastAttemptKey = ''
     if (isPermissionError(error)) setBindingPermission()
     else setBindingError(describeReadError(error))
   } finally {
