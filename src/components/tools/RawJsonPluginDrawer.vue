@@ -20,7 +20,7 @@ import { buildPluginZip, downloadBlob } from '../../utils/pluginZip.js'
 import {
   pluginList, pluginTab, pluginDraft, pluginImportError, pluginInstalling, showPluginDrawer,
   pluginStorageFallback, clearPluginDraft, closePluginDrawer, findInstalledPlugin, getPluginSource,
-  initPluginStore, installPlugin, installSamplePlugin, isMarketInstalledPlugin, openPluginRun,
+  initPluginStore, installPlugin, isMarketInstalledPlugin, openPluginRun,
   pluginIdentity, setPluginDraftFromFile, setPluginEnabled, uninstallPlugin,
 } from '../../composables/useRawJsonPlugins.js'
 import {
@@ -284,20 +284,6 @@ async function doInstall() {
     pluginTab.value = 'installed'
   } catch (error) {
     pluginImportError.value = error?.message || '安装失败'
-  } finally {
-    pluginInstalling.value = false
-  }
-}
-
-async function installSample() {
-  pluginInstalling.value = true
-  pluginImportError.value = ''
-  try {
-    const { meta } = await installSamplePlugin()
-    message.success(`已安装「${meta.name}」`)
-    pluginTab.value = 'installed'
-  } catch (error) {
-    pluginImportError.value = error?.message || '示例插件安装失败'
   } finally {
     pluginInstalling.value = false
   }
@@ -671,9 +657,6 @@ async function submitPlugin(plugin) {
               <span>插件在独立线程中运行，无法操作页面或读取编辑器数据；仍请只安装可信来源的插件。</span>
             </div>
 
-            <p class="plugin-hint">
-              没有现成插件？<button type="button" class="plugin-link" @click="installSample">安装示例插件</button>
-            </p>
             <p class="plugin-hint">
               第一次写插件？先看
               <a class="plugin-link" href="/docs/plugin-dev" target="_blank" rel="noopener">插件开发文档</a>

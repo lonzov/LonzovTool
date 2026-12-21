@@ -1,9 +1,8 @@
 import { computed, ref } from 'vue'
-import { parsePluginFile, parsePluginSource } from '../utils/pluginPackage.js'
+import { parsePluginFile } from '../utils/pluginPackage.js'
 import {
   buildDefaultOptions, compareVersions, normalizeGeneratedResult, runPlugin,
 } from '../utils/pluginRuntime.js'
-import { SAMPLE_PLUGIN_SOURCE } from '../utils/samplePlugin.js'
 import { applyPluginStorageWrites, loadPluginStorage } from '../utils/pluginPersistence.js'
 import {
   colorsMaterial, colorsStandard, data, lastAddedEl, pushUndo, stopInlineEdit, triggerSave,
@@ -297,12 +296,6 @@ export async function setPluginEnabled(id, enabled) {
   if (!persisted) pluginList.value.splice(index, 1, previous)
   broadcastPluginListChange()
   return persisted
-}
-
-/** 内置示例插件：让没有现成包的用户也能立刻试跑一次 */
-export async function installSamplePlugin() {
-  const draft = parsePluginSource(SAMPLE_PLUGIN_SOURCE, 'sample-gradient.js')
-  return installPlugin(draft, { overwrite: true })
 }
 
 // ========== 导入草稿 ==========
