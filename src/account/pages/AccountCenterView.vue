@@ -264,11 +264,21 @@ async function disableTwoFactor() {
     await accountApi.disableTwoFactor(token)
     resetEnableState()
     message.success('两步验证已关闭')
-    await refresh()
+    await refreshAfterSecondFactorChange()
   } catch (e) {
     if (gotUnauthorized(e)) return
     message.error(e?.message || '关闭失败，请稍后重试')
   }
+}
+
+async function refreshAfterSecondFactorChange() {
+  const current = await refresh()
+  // 关闭或删除第二因素会推高 auth_version 并作废全部会话（含当前会话）；
+  // 不主动跳登录会停在半登录的账号页，后续操作才逐个 401。
+  if (!current) {
+    router.replace({ path: '/login', query: { redirect: route.fullPath } })
+  }
+  return current
 }
 
 const enableActions = computed(() => [
@@ -351,7 +361,7 @@ async function disableTotp() {
     if (token == null) return
     await accountApi.totpDisable(token)
     message.success('动态口令已关闭')
-    await refresh()
+    await refreshAfterSecondFactorChange()
   } catch (e) {
     if (gotUnauthorized(e)) return
     message.error(e?.message || '关闭失败，请稍后重试')
@@ -503,12 +513,7 @@ async function removePasskey(item) {
     const payload = await accountApi.removePasskey(item.id, token)
     passkeys.value = Array.isArray(payload?.items) ? payload.items : passkeys.value
     message.success('通行密钥已删除')
-    const current = await refresh()
-    // 删除第二因素会推高 auth_version 并作废全部会话（含当前会话）；
-    // 不主动跳登录会停在半登录的账号页，后续操作才逐个 401。
-    if (!current) {
-      router.replace({ path: '/login', query: { redirect: route.fullPath } })
-    }
+    await refreshAfterSecondFactorChange()
   } catch (e) {
     if (gotUnauthorized(e)) return
     message.error(e?.message || '删除失败，请稍后重试')
@@ -1738,7 +1743,6 @@ onMounted(async () => {
   }
 }
 </style>
-
 
 
 
