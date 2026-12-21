@@ -75,6 +75,8 @@ const props = defineProps({
   raw: { type: String, default: '' },
   /** 插件更新日志等不可信内容必须关掉原始 HTML */
   allowHtml: { type: Boolean, default: true },
+  /** 不可信内容还要关掉远程图片：渲染即外链会绕过插件沙箱的断网约束 */
+  allowRemoteImages: { type: Boolean, default: true },
 })
 
 const emit = defineEmits(['rendered'])
@@ -178,14 +180,24 @@ function createEngine() {
   const fallbackImage = (tokens, idx, options, env, self) => self.renderToken(tokens, idx, options)
   const imageRule = engine.renderer.rules.image || fallbackImage
   engine.renderer.rules.image = (tokens, idx, options, env, self) => {
-    tokens[idx].attrSet('loading', 'lazy')
-    tokens[idx].attrSet('decoding', 'async')
-    tokens[idx].attrSet('data-md-image', '')
+    const token = tokens[idx]
+    if (!props.allowRemoteImages) {
+      // 只放行内联位图，远程、相对路径与 SVG 等 data URL 降级为 alt 文本
+      if (!ALLOWED_INLINE_IMAGE_RE.test(token.attrGet('src') || '')) {
+        return engine.utils.escapeHtml(token.content || '')
+      }
+      token.attrSet('referrerpolicy', 'no-referrer')
+    }
+    token.attrSet('loading', 'lazy')
+    token.attrSet('decoding', 'async')
+    token.attrSet('data-md-image', '')
     return imageRule(tokens, idx, options, env, self)
   }
 
   return engine
 }
+
+const ALLOWED_INLINE_IMAGE_RE = /^data:image\/(?:png|jpeg|webp);base64,/i
 
 const engine = createEngine()
 
@@ -229,7 +241,7 @@ function render() {
   })
 }
 
-watch(() => props.raw, render, { immediate: true })
+watch(() => [props.raw, props.allowRemoteImages], render, { immediate: true })
 
 // ===== 内容区事件委托：复制代码 / 图片灯箱 / 链接拦截 =====
 let clickHandler = null

@@ -452,7 +452,7 @@ onBeforeUnmount(() => {
         <!-- 固定高度：生成中、错误与结果之间切换不跳变，和主预览区同一套游戏渲染 -->
         <div class="run-preview-stage" :class="{ 'run-preview-stage--display': previewKind === 'display' }">
           <div v-if="previewKind === 'display'" class="run-display">
-            <MarkdownRenderer :raw="previewMarkdown" :allow-html="false" />
+            <MarkdownRenderer :raw="previewMarkdown" :allow-html="false" :allow-remote-images="false" />
           </div>
           <RawJsonPreviewBox v-else-if="previewHtml" :html="previewHtml" :zoomable="false" fill />
           <p

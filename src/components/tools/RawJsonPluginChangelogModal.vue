@@ -41,7 +41,10 @@ function changelogPath() {
   const [ownerUid, ...rest] = key.split('/')
   const localId = rest.join('/')
   if (!ownerUid || !localId) return ''
-  return `/api/v1/plugins/${encodeURIComponent(ownerUid)}/${encodeURIComponent(localId)}/changelog`
+  // 版本号进 URL：避免浏览器 HTTP 缓存把旧版更新日志沿用 5 分钟
+  const version = String(props.version || '').trim()
+  const query = version ? `?v=${encodeURIComponent(version)}` : ''
+  return `/api/v1/plugins/${encodeURIComponent(ownerUid)}/${encodeURIComponent(localId)}/changelog${query}`
 }
 
 watch(
@@ -87,7 +90,7 @@ watch(
       <p v-if="loading" class="changelog-state">正在读取更新日志…</p>
       <p v-else-if="errorText" class="changelog-state changelog-state--error">{{ errorText }}</p>
       <p v-else-if="!changelog" class="changelog-state">这个版本没有填写更新日志。</p>
-      <MarkdownRenderer v-else :raw="changelog" :allow-html="false" />
+      <MarkdownRenderer v-else :raw="changelog" :allow-html="false" :allow-remote-images="false" />
     </div>
   </AppModal>
 </template>
