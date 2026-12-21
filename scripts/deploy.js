@@ -1,5 +1,5 @@
 import { NodeSSH } from 'node-ssh'
-import { existsSync, readFileSync, writeFileSync, unlinkSync, statSync } from 'fs'
+import { existsSync, readdirSync, readFileSync, writeFileSync, unlinkSync, statSync } from 'fs'
 import { join, dirname, resolve } from 'path'
 import { fileURLToPath } from 'url'
 import { execSync } from 'child_process'
@@ -137,11 +137,51 @@ function find7z() {
   }
 }
 
+/** 发布前确认 dist 是完整且不早于源码的构建产物，避免把旧 dist/缺 SEO 文件的产物推上线 */
+function assertDistFresh() {
+  const required = [
+    'index.html',
+    'sw.js',
+    'sitemap.xml',
+    'robots.txt',
+    'llms.txt',
+    'agent/plugin-dev/index.md',
+  ]
+  const missing = required.filter(file => !existsSync(join(DIST_DIR, file)))
+  if (missing.length) {
+    console.log(`❌ 构建产物不完整（缺少 ${missing.join('、')}），请先执行完整的 pnpm build`)
+    process.exit(1)
+  }
+  const newestSource = ['src', 'public', 'scripts', 'vite.config.js', 'index.html']
+    .map(entry => join(ROOT, entry))
+    .filter(existsSync)
+    .reduce((latest, entry) => Math.max(latest, latestMtime(entry)), 0)
+  const oldestDist = required.reduce(
+    (oldest, file) => Math.min(oldest, statSync(join(DIST_DIR, file)).mtimeMs),
+    Number.POSITIVE_INFINITY,
+  )
+  if (newestSource > oldestDist) {
+    console.log('❌ dist 早于当前源码（可能未重新构建），请先执行 pnpm build 再部署')
+    process.exit(1)
+  }
+}
+
+function latestMtime(path) {
+  const stat = statSync(path)
+  if (!stat.isDirectory()) return stat.mtimeMs
+  let latest = stat.mtimeMs
+  for (const name of readdirSync(path)) {
+    latest = Math.max(latest, latestMtime(join(path, name)))
+  }
+  return latest
+}
+
 function createArchive() {
   if (!existsSync(DIST_DIR)) {
     console.log(`❌ 未找到构建产物 ${DIST_DIR}，请先执行 pnpm build`)
     process.exit(1)
   }
+  assertDistFresh()
   // 删除旧压缩包
   if (existsSync(ARCHIVE_LOCAL)) unlinkSync(ARCHIVE_LOCAL)
   console.log('  📦 打包构建产物 (7z)...')
@@ -250,8 +290,18 @@ async function runRemote(ssh, config) {
   // 1. 确保 archives/ 存在
   await ssh.execCommand(`mkdir -p "${archiveDir}"`)
 
-  // 2. 移动压缩包到 archives/
-  await ssh.execCommand(`mv "${sp}/dist.7z" "${archiveDir}/${archiveName}"`)
+  // 2. 移动压缩包到 archives/。runRemote 失败会整段重试，此时包可能已归档：
+  //    只要本次时间戳的存档存在就继续，避免第二次 mv 找不到源文件而卡死。
+  const uploaded = await ssh.execCommand(`test -f "${sp}/dist.7z" && echo yes || echo no`)
+  if (uploaded.stdout.trim() === 'yes') {
+    await ssh.execCommand(`mv "${sp}/dist.7z" "${archiveDir}/${archiveName}"`)
+  } else {
+    const archived = await ssh.execCommand(`test -f "${archiveDir}/${archiveName}" && echo yes || echo no`)
+    if (archived.stdout.trim() !== 'yes') {
+      throw new Error(`远端缺少待部署压缩包 ${sp}/dist.7z 或 ${archiveDir}/${archiveName}`)
+    }
+    console.log('  ↻ 检测到已归档的本次压缩包，继续重试')
+  }
 
   // 3. 清理旧存档（保留最近 N 个）
   await ssh.execCommand(
