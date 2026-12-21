@@ -119,7 +119,7 @@ export default {
 - 清单 `id` 的保留字（`submissions`、`changelog`、`download`、`download-challenge`）不能用作插件 id，和参数 `key` 的保留字是两套规则。
 - 清单的 `tags` 必须是字符串数组，元素写数字或对象会直接报错。
 
-`persist` 是字段级开关，只接受布尔值：为 `true` 时宿主把该字段值存在本机，下次打开运行弹窗自动恢复。参数一改就立即保存，不依赖点「生成」。存储按插件身份隔离，与 `input.storage` 共用同一份键空间；不要让 `input.storage` 的 key 和字段 `key` 相同，否则会互相覆盖。运行弹窗的输入框由清单级 `textInput` 控制，见下节。
+`persist` 是字段级开关，只接受布尔值：为 `true` 时宿主把该字段值存在本机，下次打开运行弹窗自动恢复。参数一改就立即保存，不依赖点「生成」。存储按插件 `uid` 隔离，与 `input.storage` 共用同一份键空间；不要让 `input.storage` 的 key 和字段 `key` 相同，否则会互相覆盖。运行弹窗的输入框由清单级 `textInput` 控制，见下节。
 
 :::warning[注意]
 `min` / `max` 只是控件上的输入限制，**不会替插件校验**；数字字段的 `min` / `max` 必须是有限数字，不能写成 `"1"` 这样的字符串。用户仍可能通过输入框留下越界值，插件要自己判断并处理；上面的例子用 `Math.min` / `Math.max` 把感叹号数量夹在0–5。

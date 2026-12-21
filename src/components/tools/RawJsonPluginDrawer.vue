@@ -21,8 +21,8 @@ import { buildPluginZip, downloadBlob } from '../../utils/pluginZip.js'
 import {
   pluginList, pluginTab, pluginDraft, pluginImportError, pluginInstalling, showPluginDrawer,
   pluginStorageFallback, clearPluginDraft, closePluginDrawer, getPluginSource,
-  initPluginStore, installPlugin, openPluginRun,
-  pluginIdentity, setPluginDraftFromFile, setPluginEnabled, uninstallPlugin,
+  initPluginStore, installPlugin, isLocalUid, isMarketInstalledPlugin, localUid, openPluginRun,
+  pluginUid, setPluginDraftFromFile, setPluginEnabled, uninstallPlugin,
 } from '../../composables/useRawJsonPlugins.js'
 import {
   checkMarketUpdates, clampPluginChangelog, fetchMarket, installMarketPlugin, invalidateMarketRequests,
@@ -192,22 +192,18 @@ function onPageChange(page) {
   loadMarketPage({ page }).catch(() => {})
 }
 
-function marketKeyOf(plugin) {
-  return pluginIdentity(plugin)
-}
-
-/** 来源只看安装时写入的 marketKey，不再借助当前市场列表或同名 id 推断 */
+/** 来源只看统一 uid 的命名空间：local:<插件id> 为本地，<作者uid>/<插件id> 为市场 */
 function isLocalImport(plugin) {
-  return !plugin.marketKey
+  return isLocalUid(pluginUid(plugin))
 }
 
 function isMarketInstalled(plugin) {
-  return Boolean(plugin.marketKey)
+  return isMarketInstalledPlugin(plugin)
 }
 
 /** 市场安装的插件补全市场作者与标签；本地导入不借用同名市场条目 */
 function installedCard(plugin) {
-  if (!plugin.marketKey) return plugin
+  if (!isMarketInstalledPlugin(plugin)) return plugin
   const remote = marketEntryForInstalled(plugin)
   if (!remote) return plugin
   return {
@@ -301,8 +297,8 @@ async function onDrop(event) {
 async function doInstall() {
   const draft = pluginDraft.value
   if (!draft) return
-  // 本地导入只对应本地身份；市场安装的同 id 记录是另一份插件，不能被这里当成旧版覆盖
-  const existing = pluginList.value.find(plugin => pluginIdentity(plugin) === draft.manifest.id) || null
+  // 本地导入只对应 local:<manifest.id>；市场安装的同 id 记录是另一份插件，不能被这里当成旧版覆盖
+  const existing = pluginList.value.find(plugin => pluginUid(plugin) === localUid(draft.manifest.id)) || null
   if (existing) {
     const order = compareVersions(draft.manifest.version, existing.version)
     const verb = order > 0 ? '升级' : order < 0 ? '降级' : '覆盖'
@@ -367,8 +363,8 @@ function onDebugMenuSelect(key) {
 }
 
 function isDebuggingPlugin(plugin) {
-  const id = debugBinding.value?.pluginId
-  return Boolean(id) && id === pluginIdentity(plugin)
+  const uid = debugBinding.value?.uid
+  return Boolean(uid) && uid === pluginUid(plugin)
 }
 
 async function doRemove(plugin) {
@@ -379,7 +375,7 @@ async function doRemove(plugin) {
     danger: true,
   })
   if (!confirmed) return
-  const persisted = await uninstallPlugin(marketKeyOf(plugin))
+  const persisted = await uninstallPlugin(pluginUid(plugin))
   // 落盘失败时调用方已先改了内存列表，用存储重载把界面拉回真实状态
   if (persisted === false) {
     await initPluginStore().catch(() => {})
@@ -392,11 +388,11 @@ async function doRemove(plugin) {
 function runPlugin(plugin) {
   // 运行弹窗是独立浮层，抽屉留在下面只会挡住结果；先收起再打开
   closePluginDrawer()
-  openPluginRun({ pluginId: marketKeyOf(plugin) })
+  openPluginRun({ uid: pluginUid(plugin) })
 }
 
 async function togglePlugin(plugin, enabled) {
-  const persisted = await setPluginEnabled(marketKeyOf(plugin), enabled)
+  const persisted = await setPluginEnabled(pluginUid(plugin), enabled)
   if (persisted === false) {
     // 内存已先切到新状态，重载存储让开关回到真实值
     await initPluginStore().catch(() => {})
@@ -417,8 +413,8 @@ async function installFromMarket(item) {
 }
 
 async function updateInstalledPlugin(plugin) {
-  const identity = marketKeyOf(plugin)
-  const remote = marketUpdates.value.get(identity)
+  const uid = pluginUid(plugin)
+  const remote = marketUpdates.value.get(uid)
   if (!remote) return
   const confirmed = await confirmDialog({
     title: '更新插件',
@@ -426,7 +422,7 @@ async function updateInstalledPlugin(plugin) {
     confirmText: '更新',
   })
   if (!confirmed) return
-  installingId.value = identity
+  installingId.value = uid
   try {
     const { meta } = await installMarketPlugin(remote)
     message.success(`已更新「${meta.name}」到 v${meta.version}`)
@@ -451,7 +447,7 @@ const showChangelogModal = ref(false)
 const changelogTarget = ref(null)
 
 function openChangelog(plugin) {
-  const remote = plugin.plugin_key ? plugin : marketUpdates.value.get(marketKeyOf(plugin))
+  const remote = plugin.plugin_key ? plugin : marketUpdates.value.get(pluginUid(plugin))
   if (!remote?.plugin_key) return
   changelogTarget.value = {
     pluginKey: remote.plugin_key,
@@ -462,12 +458,12 @@ function openChangelog(plugin) {
 
 async function downloadPlugin(plugin) {
   try {
-    const identity = marketKeyOf(plugin)
-    const source = await getPluginSource(identity)
+    const uid = pluginUid(plugin)
+    const source = await getPluginSource(uid)
     let changelog = plugin.changelog || ''
     const changelogPath = plugin.changelogPath || ''
-    if (!changelog && changelogPath && plugin.marketKey) {
-      const [ownerUid, ...rest] = String(plugin.marketKey).split('/')
+    if (!changelog && changelogPath && isMarketInstalledPlugin(plugin)) {
+      const [ownerUid, ...rest] = uid.split('/')
       const localId = rest.join('/')
       try {
         // 公开只读接口，匿名可用；版本号进入 URL 避免 CDN/浏览器缓存给出旧版日志，正文同样受 5 KB 上限约束
@@ -482,7 +478,7 @@ async function downloadPlugin(plugin) {
     }
     const manifest = { ...plugin }
     for (const key of [
-      'identity', 'marketKey', 'iconUrl', 'fileName', 'bytes', 'enabled', 'installedAt',
+      'uid', 'iconUrl', 'fileName', 'bytes', 'enabled', 'installedAt',
       'changelog', 'changelogPath',
     ]) {
       delete manifest[key]
@@ -845,15 +841,15 @@ async function submitPlugin(plugin) {
             <div v-else class="plugin-grid">
               <RawJsonPluginCard
                 v-for="plugin in pluginList"
-                :key="pluginIdentity(plugin)"
+                :key="pluginUid(plugin)"
                 :plugin="installedCard(plugin)"
                 :enabled="plugin.enabled !== false"
-                :has-update="marketUpdates.has(pluginIdentity(plugin))"
+                :has-update="marketUpdates.has(pluginUid(plugin))"
                 :local-import="isLocalImport(plugin)"
                 :debugging="isDebuggingPlugin(plugin)"
                 :market-installed="isMarketInstalled(plugin)"
-                :show-changelog="marketUpdates.has(pluginIdentity(plugin)) && Boolean(marketUpdates.get(pluginIdentity(plugin))?.has_changelog)"
-                :busy="installingId === pluginIdentity(plugin)"
+                :show-changelog="marketUpdates.has(pluginUid(plugin)) && Boolean(marketUpdates.get(pluginUid(plugin))?.has_changelog)"
+                :busy="installingId === pluginUid(plugin)"
                 @run="runPlugin(plugin)"
                 @update="updateInstalledPlugin(plugin)"
                 @download="downloadPlugin(plugin)"

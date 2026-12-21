@@ -3,10 +3,9 @@
  *
  * 插件代码不接触 localStorage：字段值由宿主自动保存，运行时的 input.storage
  * 也只能读写由宿主拼好的命名空间键。键格式：
- *   plugins:v2-<identity 长度>-<identity>-<字段id>
- * v2 标记与长度前缀共同消除歧义：旧格式 plugins-<identity>-<id> 在「插件 id 前缀
- * 构成关系」时会串号（a 与 a-b 互读），新键不会再发生，旧键也不会被误解析成新键。
- * 旧键只读兼容，写入统一走新格式；清理时两种格式一起删。
+ *   plugins:v2-<uid 长度>-<uid>-<字段id>
+ * uid 是已安装插件的统一身份：本地导入为 local:<插件id>，市场安装为 <作者uid>/<插件id>。
+ * 长度前缀消除分隔符歧义：插件 id 前缀构成关系（a 与 a-b）不会串号。
  */
 
 import { normalizeCheckboxSelection } from './pluginRuntime.js'
@@ -17,7 +16,7 @@ export const PLUGIN_STORAGE_MAX_VALUE_BYTES = 32 * 1024
 export const PLUGIN_STORAGE_MAX_KEYS = 100
 const STORAGE_KEY_RE = /^[A-Za-z_][\w.-]{0,31}$/
 const RESERVED_STORAGE_KEYS = new Set(['__proto__', 'prototype', 'constructor'])
-const IDENTITY_LENGTH_RE = /^\d{1,4}$/
+const UID_LENGTH_RE = /^\d{1,4}$/
 
 function available() {
   if (import.meta.env?.SSR) return false
@@ -28,18 +27,9 @@ function available() {
   }
 }
 
-function keyFor(pluginId, key) {
-  const identity = String(pluginId)
-  return `${PLUGIN_STORAGE_V2_PREFIX}${identity.length}-${identity}-${key}`
-}
-
-function legacyPrefixOf(pluginId) {
-  return `${PLUGIN_STORAGE_PREFIX}${String(pluginId)}-`
-}
-
-/** 解析启动即确认的旧身份：带完整市场标识（uid/plugin-id）时字段存储跟随它 */
-function storageIdOf(plugin) {
-  return plugin?.identity || plugin?.id || ''
+function keyFor(uid, key) {
+  const normalized = String(uid)
+  return `${PLUGIN_STORAGE_V2_PREFIX}${normalized.length}-${normalized}-${key}`
 }
 
 function isValidKey(key) {
@@ -58,8 +48,7 @@ function encodeValue(value) {
 }
 
 /**
- * 拆解新格式键；旧格式（plugins-<identity>-<id>）与无关键返回 null。
- * identity 允许任意字符，所以只能用长度前缀定位它，不能用分隔符猜。
+ * 拆解存储键；无关键返回 null。uid 允许任意字符，只能用长度前缀定位它。
  */
 function splitStoredKey(storedKey) {
   if (typeof storedKey !== 'string' || !storedKey.startsWith(PLUGIN_STORAGE_V2_PREFIX)) return null
@@ -67,15 +56,15 @@ function splitStoredKey(storedKey) {
   const dash = rest.indexOf('-')
   if (dash <= 0) return null
   const lengthText = rest.slice(0, dash)
-  if (!IDENTITY_LENGTH_RE.test(lengthText)) return null
-  const identityLength = Number(lengthText)
-  const identityStart = dash + 1
-  const identity = rest.slice(identityStart, identityStart + identityLength)
-  if (identity.length !== identityLength) return null
-  if (rest[identityStart + identityLength] !== '-') return null
-  const key = rest.slice(identityStart + identityLength + 1)
+  if (!UID_LENGTH_RE.test(lengthText)) return null
+  const uidLength = Number(lengthText)
+  const uidStart = dash + 1
+  const uid = rest.slice(uidStart, uidStart + uidLength)
+  if (uid.length !== uidLength) return null
+  if (rest[uidStart + uidLength] !== '-') return null
+  const key = rest.slice(uidStart + uidLength + 1)
   if (!isValidKey(key)) return null
-  return { identity, key }
+  return { uid, key }
 }
 
 function normalizeFieldValue(field, value) {
@@ -100,22 +89,21 @@ function normalizeFieldValue(field, value) {
   return typeof value === 'string' ? value : undefined
 }
 
-/** 读取某个插件可用的全部持久化值（供 input.storage 快照）；新键优先于旧键 */
-export function loadPluginStorage(pluginId) {
-  if (!available() || !pluginId) return {}
-  const identity = String(pluginId)
+/** 读取某个插件可用的全部持久化值（供 input.storage 快照） */
+export function loadPluginStorage(uid) {
+  if (!available() || !uid) return {}
+  const normalizedUid = String(uid)
   const current = Object.create(null)
-  const legacy = Object.create(null)
   let count = 0
   try {
     for (let index = 0; index < localStorage.length; index++) {
       const storedKey = localStorage.key(index)
       if (!storedKey) continue
-      if (!storedKey.startsWith(PLUGIN_STORAGE_V2_PREFIX) && !storedKey.startsWith(PLUGIN_STORAGE_PREFIX)) continue
+      if (!storedKey.startsWith(PLUGIN_STORAGE_V2_PREFIX)) continue
       if (count >= PLUGIN_STORAGE_MAX_KEYS) break
       const parsed = splitStoredKey(storedKey)
       if (parsed) {
-        if (parsed.identity !== identity) continue
+        if (parsed.uid !== normalizedUid) continue
         try {
           current[parsed.key] = JSON.parse(localStorage.getItem(storedKey))
           count++
@@ -124,31 +112,18 @@ export function loadPluginStorage(pluginId) {
         }
         continue
       }
-      const legacyPrefix = legacyPrefixOf(identity)
-      if (!storedKey.startsWith(legacyPrefix)) continue
-      const shortKey = storedKey.slice(legacyPrefix.length)
-      if (!isValidKey(shortKey)) continue
-      try {
-        legacy[shortKey] = JSON.parse(localStorage.getItem(storedKey))
-        count++
-      } catch {
-        // 损坏的值不影响其它字段
-      }
     }
   } catch {
     return {}
-  }
-  for (const key of Object.keys(legacy)) {
-    if (!(key in current)) current[key] = legacy[key]
   }
   return current
 }
 
 /** 只恢复声明了 persist 的字段 */
 export function loadPersistedFieldOptions(plugin) {
-  const pluginId = storageIdOf(plugin)
-  if (!pluginId || !Array.isArray(plugin.fields)) return {}
-  const stored = loadPluginStorage(pluginId)
+  const uid = plugin?.uid || ''
+  if (!uid || !Array.isArray(plugin.fields)) return {}
+  const stored = loadPluginStorage(uid)
   const options = {}
   for (const field of plugin.fields) {
     if (field.persist !== true) continue
@@ -162,8 +137,8 @@ export function loadPersistedFieldOptions(plugin) {
 
 /** 表单变化时保存声明了 persist 的字段 */
 export function persistFieldOptions(plugin, options) {
-  const pluginId = storageIdOf(plugin)
-  if (!available() || !pluginId || !Array.isArray(plugin.fields)) return
+  const uid = plugin?.uid || ''
+  if (!available() || !uid || !Array.isArray(plugin.fields)) return
   for (const field of plugin.fields) {
     if (field.persist !== true) continue
     const value = normalizeFieldValue(field, options?.[field.key])
@@ -171,7 +146,7 @@ export function persistFieldOptions(plugin, options) {
     const encoded = encodeValue(value)
     if (!encoded) continue
     try {
-      localStorage.setItem(keyFor(pluginId, field.key), encoded)
+      localStorage.setItem(keyFor(uid, field.key), encoded)
     } catch {
       // 存储配额满时放弃本次持久化，不影响插件运行
     }
@@ -182,11 +157,11 @@ export function persistFieldOptions(plugin, options) {
  * 应用插件通过 input.storage 提交的写入。返回值只用于宿主忽略错误，
  * 不把存储异常暴露给生成结果。
  */
-export function applyPluginStorageWrites(pluginId, writes) {
-  if (!available() || !pluginId || !Array.isArray(writes)) return
+export function applyPluginStorageWrites(uid, writes) {
+  if (!available() || !uid || !Array.isArray(writes)) return
   for (const write of writes.slice(0, PLUGIN_STORAGE_MAX_KEYS)) {
     if (!write || !isValidKey(write.key)) continue
-    const key = keyFor(pluginId, write.key)
+    const key = keyFor(uid, write.key)
     try {
       if (write.op === 'remove') {
         localStorage.removeItem(key)
@@ -202,22 +177,17 @@ export function applyPluginStorageWrites(pluginId, writes) {
   }
 }
 
-/** 卸载/清空：新旧两种键格式一起清理，避免旧数据在重装后复活 */
-export function clearPluginStorage(pluginId) {
-  if (!available() || !pluginId) return
-  const identity = String(pluginId)
-  const legacyPrefix = legacyPrefixOf(identity)
+/** 卸载/清空：只清理当前 uid 命名空间 */
+export function clearPluginStorage(uid) {
+  if (!available() || !uid) return
+  const normalizedUid = String(uid)
   try {
     const keys = []
     for (let index = 0; index < localStorage.length; index++) {
       const storedKey = localStorage.key(index)
       if (!storedKey) continue
       const parsed = splitStoredKey(storedKey)
-      if (parsed) {
-        if (parsed.identity === identity) keys.push(storedKey)
-        continue
-      }
-      if (storedKey.startsWith(legacyPrefix)) keys.push(storedKey)
+      if (parsed?.uid === normalizedUid) keys.push(storedKey)
     }
     keys.forEach(key => localStorage.removeItem(key))
   } catch {

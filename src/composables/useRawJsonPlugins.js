@@ -12,8 +12,9 @@ import {
 /**
  * T显编辑器 · 插件（模块级单例）
  *
- * 插件包存在 IndexedDB：meta:<id> 是列表用的清单，data:<id> 是入口源码。
- * 列表只读 meta:*，运行时才按 id 取源码 —— 源码体积远大于清单，不能随列表一起反序列化。
+ * 插件包存在 IndexedDB：meta:<uid> 是列表用的清单，data:<uid> 是入口源码。
+ * uid 是已安装插件的唯一身份：本地导入为 local:<插件id>，市场安装为 <作者uid>/<插件id>。
+ * 列表只读 meta:*，运行时才按 uid 取源码 —— 源码体积远大于清单，不能随列表一起反序列化。
  *
  * 插件不会碰编辑器状态：宿主只把输入文本、参数与调色板交给它，
  * 它返回 { text } 或 { elements }，由宿主校验后写入元素条 —— 这是 T显编辑器
@@ -26,17 +27,30 @@ const PREFIX_META = 'meta:'
 const PREFIX_DATA = 'data:'
 const PREFIX_DEBUG = 'debug:'
 const PLUGIN_LIST_CHANNEL = 'lonzovtool-rawjson-plugins'
+export const LOCAL_UID_PREFIX = 'local:'
 /** 上限防止本地存储被无限插件占满；正常使用远达不到 */
 export const MAX_INSTALLED_PLUGINS = 100
 
-/** 本地导入用 manifest.id；市场安装用 uid/plugin-id，避免不同作者的插件同名覆盖 */
-export function pluginIdentity(plugin) {
-  return plugin?.identity || plugin?.id || ''
+/** 本地插件没有作者 uid，由宿主分配 local:<插件id>，与市场标识 <作者uid>/<插件id> 分属同一套 uid 体系 */
+export function localUid(pluginId) {
+  return `${LOCAL_UID_PREFIX}${String(pluginId ?? '')}`
 }
 
-/** 市场安装的插件带完整 plugin_key（marketKey），本地导入为空 */
+export function pluginUid(plugin) {
+  return String(plugin?.uid || '')
+}
+
+export function isLocalUid(uid) {
+  return String(uid || '').startsWith(LOCAL_UID_PREFIX)
+}
+
+export function isMarketUid(uid) {
+  return /^\d+\//.test(String(uid || ''))
+}
+
+/** 市场安装的插件 uid 就是后端 plugin_key（作者uid/插件id） */
 export function isMarketInstalledPlugin(plugin) {
-  return Boolean(plugin?.marketKey)
+  return isMarketUid(pluginUid(plugin))
 }
 
 // ========== 状态 ==========
@@ -116,7 +130,7 @@ async function loadMetas(store) {
   const keys = await store.keys()
   const metaKeys = keys.filter(key => key.startsWith(PREFIX_META))
   const metas = await Promise.all(metaKeys.map(key => store.getItem(key)))
-  return metas.filter(Boolean)
+  return metas.filter(meta => meta && meta.uid)
 }
 
 // ========== 多标签页同步 ==========
@@ -152,7 +166,6 @@ export async function initPluginStore() {
     const store = await getStore()
     if (!store) return
     pluginList.value = (await loadMetas(store))
-      .map(meta => ({ ...meta, identity: meta.identity || meta.id }))
       .sort((a, b) => (b.installedAt || 0) - (a.installedAt || 0))
     watchPluginListChanges()
   } catch { /* 读取失败按「未安装任何插件」处理 */ } finally {
@@ -162,30 +175,28 @@ export async function initPluginStore() {
 
 // ========== 查询 ==========
 /**
- * 按插件身份精确查找。本地导入用 manifest.id，市场安装用完整 plugin_key，
- * 两种来源可以共用同一个 manifest.id，绝不能按 id 猜测归属。
+ * 按统一 uid 精确查找；本地与市场可以共用同一个 manifest.id，绝不按 id 猜测归属。
  */
-export function findInstalledPlugin(identity) {
-  const key = String(identity ?? '')
+export function findInstalledPlugin(uid) {
+  const key = String(uid ?? '')
   if (!key) return null
-  return pluginList.value.find(plugin => pluginIdentity(plugin) === key) || null
+  return pluginList.value.find(plugin => pluginUid(plugin) === key) || null
 }
 
 // ========== 安装 / 卸载 ==========
 /**
  * 安装或覆盖插件。
- * 同一身份已存在且未显式覆盖时返回 { needsConfirm: true }，由界面决定是否提示。
- * 市场安装用完整 plugin_key 作身份，本地导入用 manifest.id，两者互不覆盖。
+ * 同一 uid 已存在且未显式覆盖时返回 { needsConfirm: true }，由界面决定是否提示。
+ * 市场安装传 plugin_key，本地导入默认 local:<manifest.id>；两者互不覆盖。
  * @param {{ manifest: object, source: string, iconUrl?: string, fileName?: string, bytes?: number }} draft
- * @param {{ overwrite?: boolean, identity?: string, marketKey?: string, preserveOrder?: boolean }} [options]
+ * @param {{ overwrite?: boolean, uid?: string, preserveOrder?: boolean }} [options]
  */
-export async function installPlugin(draft, { overwrite = false, identity = '', marketKey = '', preserveOrder = false } = {}) {
+export async function installPlugin(draft, { overwrite = false, uid = '', preserveOrder = false } = {}) {
   if (!draft?.manifest || !draft.source) throw new Error('插件数据不完整')
   const store = await getStore()
   if (!store) throw new Error('当前环境不支持本地存储，无法安装插件')
-  const localId = draft.manifest.id
-  const installedIdentity = identity || localId
-  const existing = findInstalledPlugin(installedIdentity)
+  const installedUid = String(uid || localUid(draft.manifest.id))
+  const existing = findInstalledPlugin(installedUid)
   if (existing && !overwrite) return { needsConfirm: true, existing }
   if (!existing && pluginList.value.length >= MAX_INSTALLED_PLUGINS) {
     throw new Error(`已安装插件过多（上限 ${MAX_INSTALLED_PLUGINS} 个），请先卸载不再使用的插件`)
@@ -195,8 +206,7 @@ export async function installPlugin(draft, { overwrite = false, identity = '', m
 
   const meta = toStorable({
     ...draft.manifest,
-    identity: installedIdentity,
-    marketKey: marketKey || '',
+    uid: installedUid,
     author: draft.author || draft.manifest.author || '',
     author_uid: Number(draft.authorUid || 0) || 0,
     iconUrl: draft.iconUrl || '',
@@ -211,28 +221,28 @@ export async function installPlugin(draft, { overwrite = false, identity = '', m
   let previousSource = null
   if (previous) {
     try {
-      previousSource = await store.getItem(PREFIX_DATA + pluginIdentity(previous))
+      previousSource = await store.getItem(PREFIX_DATA + pluginUid(previous))
     } catch { /* 旧数据读不到就按无备份处理 */ }
   }
   try {
     // 先写源码再写清单：meta 出现在列表里就代表源码一定可读
-    await store.setItem(PREFIX_DATA + installedIdentity, { source: draft.source })
-    await store.setItem(PREFIX_META + installedIdentity, meta)
+    await store.setItem(PREFIX_DATA + installedUid, { source: draft.source })
+    await store.setItem(PREFIX_META + installedUid, meta)
   } catch (error) {
     try {
       if (previous) {
         // 覆盖安装写 meta 失败时恢复旧版本，不能因为一次升级把原插件删掉
-        if (previousSource) await store.setItem(PREFIX_DATA + installedIdentity, previousSource)
-        await store.setItem(PREFIX_META + installedIdentity, toStorable(previous))
+        if (previousSource) await store.setItem(PREFIX_DATA + installedUid, previousSource)
+        await store.setItem(PREFIX_META + installedUid, toStorable(previous))
       } else {
-        await store.removeItem(PREFIX_DATA + installedIdentity)
-        await store.removeItem(PREFIX_META + installedIdentity)
+        await store.removeItem(PREFIX_DATA + installedUid)
+        await store.removeItem(PREFIX_META + installedUid)
       }
     } catch { /* ignore */ }
     throw new Error(describeStorageError(error), { cause: error })
   }
   if (keepPlace) {
-    const index = pluginList.value.findIndex(item => pluginIdentity(item) === installedIdentity)
+    const index = pluginList.value.findIndex(item => pluginUid(item) === installedUid)
     if (index >= 0) {
       const next = pluginList.value.slice()
       next.splice(index, 1, meta)
@@ -241,7 +251,7 @@ export async function installPlugin(draft, { overwrite = false, identity = '', m
       pluginList.value = [meta, ...pluginList.value]
     }
   } else {
-    pluginList.value = [meta, ...pluginList.value.filter(item => pluginIdentity(item) !== installedIdentity)]
+    pluginList.value = [meta, ...pluginList.value.filter(item => pluginUid(item) !== installedUid)]
   }
   broadcastPluginListChange()
   return { meta }
@@ -250,15 +260,15 @@ export async function installPlugin(draft, { overwrite = false, identity = '', m
 export async function uninstallPlugin(id) {
   const target = findInstalledPlugin(id)
   if (!target) return false
-  const identity = pluginIdentity(target)
-  pluginList.value = pluginList.value.filter(plugin => pluginIdentity(plugin) !== identity)
-  if (pluginRunId.value === identity) pluginRunId.value = pluginIdentity(enabledPlugins.value[0])
+  const uid = pluginUid(target)
+  pluginList.value = pluginList.value.filter(plugin => pluginUid(plugin) !== uid)
+  if (pluginRunId.value === uid) pluginRunId.value = pluginUid(enabledPlugins.value[0])
   let persisted = true
   try {
     const store = await getStore()
     if (store) {
-      await store.removeItem(PREFIX_META + identity)
-      await store.removeItem(PREFIX_DATA + identity)
+      await store.removeItem(PREFIX_META + uid)
+      await store.removeItem(PREFIX_DATA + uid)
     }
   } catch { persisted = false }
   // 落盘失败时内存已先删：回读存储，别让界面与磁盘状态长期不一致
@@ -279,7 +289,7 @@ export async function setPluginEnabled(id, enabled) {
   let persisted = true
   try {
     const store = await getStore()
-    if (store) await store.setItem(PREFIX_META + pluginIdentity(target), meta)
+    if (store) await store.setItem(PREFIX_META + pluginUid(target), meta)
   } catch { persisted = false }
   if (!persisted) pluginList.value.splice(index, 1, previous)
   broadcastPluginListChange()
@@ -318,12 +328,12 @@ export function closePluginDrawer() {
 
 /**
  * 打开运行弹窗。
- * @param {{ pluginId?: string, targetIdx?: number|null, text?: string, draft?: boolean }} [options]
+ * @param {{ uid?: string, targetIdx?: number|null, text?: string, draft?: boolean }} [options]
  */
-export function openPluginRun({ pluginId = '', targetIdx = null, text = '', draft = false } = {}) {
-  const candidate = pluginId ? findInstalledPlugin(pluginId) : null
+export function openPluginRun({ uid = '', targetIdx = null, text = '', draft = false } = {}) {
+  const candidate = uid ? findInstalledPlugin(uid) : null
   const requested = candidate && candidate.enabled !== false ? candidate : null
-  pluginRunId.value = pluginIdentity(requested) || pluginIdentity(enabledPlugins.value[0]) || ''
+  pluginRunId.value = pluginUid(requested) || pluginUid(enabledPlugins.value[0]) || ''
   pluginRunTargetIdx.value = targetIdx === null || targetIdx === undefined ? null : Number(targetIdx)
   pluginRunText.value = String(text ?? '')
   pluginRunDraft.value = Boolean(draft)
@@ -335,17 +345,17 @@ export function closePluginRun() {
 }
 
 // ========== 运行 ==========
-async function readPluginSource(identity) {
+async function readPluginSource(uid) {
   const store = await getStore()
   if (!store) throw new Error('当前环境无法读取插件')
-  const record = await store.getItem(PREFIX_DATA + identity)
+  const record = await store.getItem(PREFIX_DATA + uid)
   if (!record?.source) throw new Error('插件数据读取失败，请重新安装')
   return record.source
 }
 
 /** 读入口源码（提交市场等需要把本地包交给后端的地方） */
-export function getPluginSource(id) {
-  return readPluginSource(id)
+export function getPluginSource(uid) {
+  return readPluginSource(uid)
 }
 
 // ========== 本地调试绑定 ==========
@@ -409,25 +419,25 @@ export function buildPluginInput(plugin, text, options) {
 
 /**
  * 运行已安装插件并收口结果。
- * @param {string} id
+ * @param {string} uid
  * @param {object} input
  * @param {{ signal?: AbortSignal }} [options]
  */
-export async function runInstalledPlugin(id, input, options = {}) {
-  const plugin = findInstalledPlugin(id)
+export async function runInstalledPlugin(uid, input, options = {}) {
+  const plugin = findInstalledPlugin(uid)
   if (!plugin) throw new Error('插件不存在，可能已被卸载')
-  const identity = pluginIdentity(plugin)
-  const source = await readPluginSource(identity)
+  const pluginUidValue = pluginUid(plugin)
+  const source = await readPluginSource(pluginUidValue)
   const { commitStorage = true, ...runOptions } = options
   // 存储写入先挂起：结果没通过收口校验时不能留下副作用
   let pendingWrites = null
   const raw = await runPlugin(source, input, {
     ...runOptions,
-    storage: loadPluginStorage(identity),
+    storage: loadPluginStorage(pluginUidValue),
     onStorageWrites: writes => { pendingWrites = writes },
   })
   const result = normalizeGeneratedResult(raw)
-  if (commitStorage && pendingWrites) applyPluginStorageWrites(identity, pendingWrites)
+  if (commitStorage && pendingWrites) applyPluginStorageWrites(pluginUidValue, pendingWrites)
   return result
 }
 

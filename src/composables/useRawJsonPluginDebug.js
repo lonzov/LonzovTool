@@ -5,7 +5,7 @@ import {
 } from '../utils/pluginPackage.js'
 import { PLUGIN_CHANGELOG_MAX_BYTES, normalizeManifest } from '../utils/pluginRuntime.js'
 import {
-  clearDebugBindingRecord, installPlugin, loadDebugBindingRecord, pluginIdentity, pluginList,
+  clearDebugBindingRecord, installPlugin, loadDebugBindingRecord, localUid, pluginList, pluginUid,
   saveDebugBindingRecord,
 } from './useRawJsonPlugins.js'
 
@@ -41,12 +41,12 @@ export const debugBusy = ref(false)
 export const debugNotice = ref('')
 /** 每次成功写入已安装插件后递增，运行弹窗据此重跑预览 */
 export const pluginDebugRevision = ref(0)
-export const pluginDebugIdentity = ref('')
+export const pluginDebugUid = ref('')
 
 let activeHandle = null
 let activeKind = ''
 let activeName = ''
-let boundIdentity = ''
+let boundUid = ''
 let lastAttemptKey = ''
 let dirSingleFile = ''
 let pollTimer = null
@@ -130,7 +130,7 @@ async function persistActiveBinding() {
     kind: activeKind,
     handle: activeHandle,
     name: activeName,
-    pluginId: boundIdentity,
+    uid: boundUid,
     pluginName: debugBinding.value?.pluginName || '',
     pluginVersion: debugBinding.value?.pluginVersion || '',
   })
@@ -408,15 +408,16 @@ async function readFileSnapshot(file, force) {
 
 async function applyDraft(draft) {
   if (!draft?.manifest?.id) throw new Error('插件清单缺少 id')
-  if (boundIdentity && draft.manifest.id !== boundIdentity) {
-    throw new Error(`调试期间不能修改插件 id（当前 ${boundIdentity}，文件里是 ${draft.manifest.id}）；请断开后重新连接`)
+  if (boundUid && localUid(draft.manifest.id) !== boundUid) {
+    const currentId = boundUid.startsWith('local:') ? boundUid.slice('local:'.length) : boundUid
+    throw new Error(`调试期间不能修改插件 id（当前 ${currentId}，文件里是 ${draft.manifest.id}）；请断开后重新连接`)
   }
   const handleAtStart = activeHandle
   const { meta } = await installPlugin(draft, { overwrite: true, preserveOrder: true })
   if (!handleAtStart || handleAtStart !== activeHandle) return false
-  boundIdentity = pluginIdentity(meta)
+  boundUid = pluginUid(meta)
   patchBinding({
-    pluginId: boundIdentity,
+    uid: boundUid,
     pluginName: meta.name || '',
     pluginVersion: meta.version || '',
     status: 'connected',
@@ -424,7 +425,7 @@ async function applyDraft(draft) {
     syncedAt: Date.now(),
   })
   await persistActiveBinding()
-  pluginDebugIdentity.value = boundIdentity
+  pluginDebugUid.value = boundUid
   pluginDebugRevision.value += 1
   return true
 }
@@ -472,14 +473,14 @@ async function bindDebugHandle(kind, handle) {
   activeHandle = handle
   activeKind = kind
   activeName = handle?.name || (kind === 'directory' ? '插件目录' : '插件文件')
-  boundIdentity = ''
+  boundUid = ''
   lastAttemptKey = ''
   dirSingleFile = ''
   debugNotice.value = ''
   debugBinding.value = {
     kind,
     name: activeName,
-    pluginId: '',
+    uid: '',
     pluginName: '',
     pluginVersion: '',
     status: 'connecting',
@@ -575,7 +576,7 @@ export async function disconnectDebug() {
   activeHandle = null
   activeKind = ''
   activeName = ''
-  boundIdentity = ''
+  boundUid = ''
   lastAttemptKey = ''
   dirSingleFile = ''
   debugBinding.value = null
@@ -605,13 +606,13 @@ export async function initPluginDebug() {
         activeHandle = record.handle
         activeKind = record.kind
         activeName = record.name || record.handle.name || ''
-        boundIdentity = record.pluginId || ''
+        boundUid = String(record.uid || '')
         dirSingleFile = ''
         lastAttemptKey = ''
         debugBinding.value = {
           kind: activeKind,
           name: activeName,
-          pluginId: boundIdentity,
+          uid: boundUid,
           pluginName: record.pluginName || '',
           pluginVersion: record.pluginVersion || '',
           status: 'connecting',
@@ -646,8 +647,8 @@ export function disposePluginDebug() {
 // 关联插件被卸载后自动停止轮询并清掉绑定，避免界面继续显示「调试中」但插件已不存在
 watch(pluginList, list => {
   const binding = debugBinding.value
-  if (!activeHandle || !binding?.pluginId) return
-  if (list.some(plugin => pluginIdentity(plugin) === binding.pluginId)) return
+  if (!activeHandle || !binding?.uid) return
+  if (list.some(plugin => pluginUid(plugin) === binding.uid)) return
   disconnectDebug().then(() => {
     debugNotice.value = UNINSTALLED_NOTICE
   })

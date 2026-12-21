@@ -23,7 +23,9 @@ import AppDrawer from '../../components/ui/AppDrawer.vue'
 import AppModal from '../../components/ui/AppModal.vue'
 import ConsoleSkeleton from '../../console/components/ConsoleSkeleton.vue'
 import { confirmDialog } from '../../composables/useConfirm.js'
-import { isMarketInstalledPlugin, pluginIdentity, pluginList } from '../../composables/useRawJsonPlugins.js'
+import {
+  isMarketInstalledPlugin, localUid, pluginList, pluginUid,
+} from '../../composables/useRawJsonPlugins.js'
 import { openPluginSubmit } from '../../composables/useRawJsonPluginMarket.js'
 import { accountFetch } from '../accountAuth.js'
 
@@ -337,15 +339,11 @@ async function remove(item) {
 }
 
 function installedPluginFor(item) {
-  const exact = pluginList.value.find(plugin => (
-    plugin.marketKey === item.plugin_key || pluginIdentity(plugin) === item.plugin_key
-  ))
-  // 作者本地副本与市场安装版本同 id 时，修改后重新提审要落到本地副本；
+  // 作者本地副本 uid 固定为 local:<插件id>；修改后重新提审必须落到本地副本，
   // 市场安装的是别人审核上架的内容，再提交会被拦截
-  if (exact && !isMarketInstalledPlugin(exact)) return exact
-  const local = pluginList.value.find(plugin => !plugin.marketKey && plugin.id === item.plugin_id)
+  const local = pluginList.value.find(plugin => pluginUid(plugin) === localUid(item.plugin_id))
   if (local) return local
-  return exact || null
+  return pluginList.value.find(plugin => pluginUid(plugin) === item.plugin_key) || null
 }
 
 async function resubmit(item) {

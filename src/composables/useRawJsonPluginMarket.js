@@ -4,7 +4,8 @@ import { PLUGIN_CHANGELOG_MAX_BYTES, compareVersions, normalizeManifest } from '
 import { PLUGIN_MAX_ENTRY_BYTES } from '../utils/pluginPackage.js'
 import { solveDownloadChallenge } from '../utils/pluginDownloadProof.js'
 import {
-  findInstalledPlugin, getPluginSource, installPlugin, isMarketInstalledPlugin, pluginIdentity, pluginList,
+  findInstalledPlugin, getPluginSource, installPlugin, isMarketInstalledPlugin, isMarketUid, pluginList,
+  pluginUid,
 } from './useRawJsonPlugins.js'
 
 /**
@@ -100,8 +101,8 @@ export const marketById = computed(() => {
 })
 
 function remoteForInstalled(plugin) {
-  const key = plugin?.marketKey || ''
-  if (!key) return null
+  const key = pluginUid(plugin)
+  if (!isMarketUid(key)) return null
   // 只认完整市场标识：作者下架/撤回后应视为「来源不可用」，
   // 不能把同名不同作者的条目或本地导入当成它的新版本
   return marketItems.value.find(item => item.plugin_key === key)
@@ -109,18 +110,18 @@ function remoteForInstalled(plugin) {
     || null
 }
 
-/** 已安装卡片补全市场作者信息；仅市场安装（带 marketKey）的插件有对应条目 */
+/** 已安装卡片补全市场作者信息；仅市场 uid（作者uid/插件id）的插件有对应条目 */
 export function marketEntryForInstalled(plugin) {
   return remoteForInstalled(plugin)
 }
 
-/** 已安装且市场有更新版本的插件：本地身份 → 市场条目 */
+/** 已安装且市场有更新版本的插件：已安装 uid → 市场条目 */
 export const marketUpdates = computed(() => {
   const updates = new Map()
   for (const plugin of pluginList.value) {
     const remote = remoteForInstalled(plugin)
     if (remote && compareVersions(remote.version, plugin.version) > 0) {
-      updates.set(pluginIdentity(plugin), remote)
+      updates.set(pluginUid(plugin), remote)
     }
   }
   return updates
@@ -542,7 +543,7 @@ export async function checkMarketUpdates() {
 
 /** 卡片上按已安装版本给出动作：安装 / 已安装 / 更新；只按完整市场标识对应 */
 export function marketActionFor(item) {
-  const installed = pluginList.value.find(plugin => plugin.marketKey === item.plugin_key)
+  const installed = pluginList.value.find(plugin => pluginUid(plugin) === item.plugin_key)
   if (!installed) return 'install'
   return compareVersions(item.version, installed.version) > 0 ? 'update' : 'installed'
 }
@@ -603,7 +604,7 @@ export async function installMarketPlugin(item) {
       author: detail.author || item.author || '',
       authorUid: Number(detail.author_uid || item.author_uid) || 0,
     },
-    { overwrite: true, identity: item.plugin_key, marketKey: item.plugin_key },
+    { overwrite: true, uid: item.plugin_key },
   )
   // 计数在后台完成，不阻塞安装：挑战/证明失败只影响计数，安装结果立即返回
   recordMarketDownload(item, installedVersion).catch(() => {})
@@ -670,8 +671,8 @@ export async function openPluginSubmit(plugin) {
   if (isMarketInstalledPlugin(plugin)) {
     throw new Error('从插件市场安装的插件不能提交到市场，请改为导入自己的插件包')
   }
-  const identity = pluginIdentity(plugin)
-  const current = findInstalledPlugin(identity) || plugin
+  const uid = pluginUid(plugin)
+  const current = findInstalledPlugin(uid) || plugin
   submitTarget.value = current
   submitSourceSnapshot = null
   submitAccount.value = null
@@ -682,7 +683,7 @@ export async function openPluginSubmit(plugin) {
   loadTierLimits()
   let source
   try {
-    source = await getPluginSource(identity)
+    source = await getPluginSource(uid)
     if (!source) throw new Error('本地插件数据读取失败，请重新安装后再提交')
   } catch (error) {
     submitAccessState.value = 'error'
@@ -690,7 +691,7 @@ export async function openPluginSubmit(plugin) {
     return
   }
   submitSourceSnapshot = {
-    identity,
+    uid,
     manifest: JSON.stringify(manifestOf(current)),
     changelog: String(current.changelog || ''),
     icon: String(current.iconUrl || ''),
@@ -754,20 +755,20 @@ export async function submitPluginToMarket(form) {
   if (submitBusy.value) throw new Error('正在提交，请稍候')
   const plugin = submitTarget.value
   if (!plugin) throw new Error('没有待提交的插件')
-  const identity = pluginIdentity(plugin)
+  const uid = pluginUid(plugin)
   const snapshot = submitSourceSnapshot
-  if (!snapshot || snapshot.identity !== identity) {
+  if (!snapshot || snapshot.uid !== uid) {
     submitError.value = '提交窗口已失效，请关闭后重新打开提交窗口'
     throw new Error(submitError.value)
   }
   submitBusy.value = true
   submitError.value = ''
   try {
-    const current = findInstalledPlugin(identity)
+    const current = findInstalledPlugin(uid)
     if (!current) throw new Error('插件内容在提交窗口打开后已更新，请关闭后重新打开提交窗口')
     let source
     try {
-      source = await getPluginSource(identity)
+      source = await getPluginSource(uid)
     } catch {
       throw new Error('插件内容在提交窗口打开后已更新，请关闭后重新打开提交窗口')
     }

@@ -27,7 +27,7 @@ const props = defineProps({
   hasUpdate: { type: Boolean, default: false },
   /** 市场条目的本地状态：install / installed / update */
   marketAction: { type: String, default: 'install' },
-  /** 本地导入（没有 marketKey）：左上角显示「本地」角标 */
+  /** 本地导入（uid 为 local:<插件id>）：左上角显示「本地」角标 */
   localImport: { type: Boolean, default: false },
   /** 已安装且当前绑定着本地调试来源：左上角角标改为绿色「调试」 */
   debugging: { type: Boolean, default: false },

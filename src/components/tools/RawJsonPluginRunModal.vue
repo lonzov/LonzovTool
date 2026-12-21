@@ -8,8 +8,8 @@ import RawJsonPreviewBox from './RawJsonPreviewBox.vue'
 import RawJsonPluginCheckboxField from './RawJsonPluginCheckboxField.vue'
 import {
   applyGeneration, buildDefaultOptions, buildPluginInput, closePluginRun, enabledPlugins,
-  openPluginDrawer, pluginIdentity, pluginList, pluginRunDraft, pluginRunId, pluginRunTargetIdx,
-  pluginRunText, runInstalledPlugin, showPluginRun,
+  openPluginDrawer, pluginList, pluginRunDraft, pluginRunId, pluginRunTargetIdx, pluginRunText,
+  pluginUid, runInstalledPlugin, showPluginRun,
 } from '../../composables/useRawJsonPlugins.js'
 import { closeEditModal, encodeEscapes, formText as editorFormText } from '../../composables/useRawJsonEditor.js'
 import { loadPersistedFieldOptions, persistFieldOptions } from '../../utils/pluginPersistence.js'
@@ -18,7 +18,7 @@ import { checkboxSelectionError } from '../../utils/pluginRuntime.js'
 import { lookupTranslate } from '../../composables/useRawJsonLang.js'
 import { simulator } from '../../composables/useRawJsonSimulator.js'
 import {
-  debugBinding, pluginDebugIdentity, pluginDebugRevision,
+  debugBinding, pluginDebugRevision, pluginDebugUid,
 } from '../../composables/useRawJsonPluginDebug.js'
 
 const message = useMessage()
@@ -42,13 +42,13 @@ let previewTimer = null
 let generateController = null
 
 const currentPlugin = computed(() => (
-  enabledPlugins.value.find(plugin => pluginIdentity(plugin) === pluginRunId.value) || null
+  enabledPlugins.value.find(plugin => pluginUid(plugin) === pluginRunId.value) || null
 ))
 const debugError = computed(() => {
   const binding = debugBinding.value
   const plugin = currentPlugin.value
   if (!binding || binding.status !== 'error' || !plugin) return ''
-  return binding.pluginId === pluginIdentity(plugin) ? binding.error : ''
+  return binding.uid === pluginUid(plugin) ? binding.error : ''
 })
 
 /** 插件声明 textInput:false 时不显示输入文本框；input.text 依然从目标元素带入，插件可按需读取 */
@@ -98,7 +98,7 @@ function countResultChars(result) {
 
 const pluginOptions = computed(() => enabledPlugins.value.map(plugin => ({
   label: plugin.name,
-  value: pluginIdentity(plugin),
+  value: pluginUid(plugin),
 })))
 
 const targetHint = computed(() => {
@@ -160,7 +160,7 @@ async function refreshPreview({ immediate = false } = {}) {
     previewError.value = ''
     try {
       const result = await runInstalledPlugin(
-        pluginIdentity(plugin),
+        pluginUid(plugin),
         buildPluginInput(plugin, formText.value, formOptions.value),
         { signal: controller.signal, commitStorage: false },
       )
@@ -240,7 +240,7 @@ watch(pluginRunId, () => {
 watch(enabledPlugins, () => {
   if (!showPluginRun.value) return
   if (!currentPlugin.value && enabledPlugins.value.length) {
-    pluginRunId.value = pluginIdentity(enabledPlugins.value[0])
+    pluginRunId.value = pluginUid(enabledPlugins.value[0])
   }
 })
 
@@ -248,7 +248,7 @@ watch(enabledPlugins, () => {
 watch(pluginDebugRevision, () => {
   if (!showPluginRun.value) return
   const plugin = currentPlugin.value
-  if (!plugin || pluginIdentity(plugin) !== pluginDebugIdentity.value) return
+  if (!plugin || pluginUid(plugin) !== pluginDebugUid.value) return
   const defaults = buildDefaultOptions(plugin.fields)
   for (const [key, value] of Object.entries(defaults)) {
     if (!(key in formOptions.value)) formOptions.value[key] = value
@@ -276,12 +276,12 @@ async function doGenerate() {
   previewError.value = ''
   try {
     const result = await runInstalledPlugin(
-      pluginIdentity(plugin),
+      pluginUid(plugin),
       buildPluginInput(plugin, formText.value, formOptions.value),
       { signal: controller.signal },
     )
     // 用户在等待期间关闭弹窗/切换插件：结果作废，不能偷偷写回编辑器
-    if (generateController !== controller || !showPluginRun.value || pluginRunId.value !== pluginIdentity(plugin)) return
+    if (generateController !== controller || !showPluginRun.value || pluginRunId.value !== pluginUid(plugin)) return
     if (result.kind === 'display') {
       previewKind.value = 'display'
       previewMarkdown.value = result.markdown

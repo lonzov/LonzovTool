@@ -200,9 +200,9 @@ src:
     useRawJsonEditor.js: T显编辑器核心状态与逻辑（模块级单例）
     useRawJsonLayout.js: T显编辑器桌面端分栏尺寸：宽度按像素、上下分栏按比例，含越界收口与 localStorage 持久化（模块级单例）
     useRawJsonLang.js: T显编辑器语言包状态与 localforage(IndexedDB) 持久化（模块级单例）
-    useRawJsonPlugins.js: T显编辑器插件状态与 IndexedDB 持久化、包导入/安装/卸载与生成结果落地（市场完整标识与本地 id 来源分离、调试绑定持久化、跨标签同步、模块级单例）
+useRawJsonPlugins.js: T显编辑器插件状态与 IndexedDB 持久化、包导入/安装/卸载与生成结果落地（统一 uid 管理：本地 local:<插件id>、市场 作者uid/插件id；调试绑定持久化、跨标签同步、模块级单例）
     useRawJsonPluginDebug.js: T显编辑器插件本地调试：File System Access API 绑定本地文件/目录、句柄持久化、轮询同步源码与图标/更新日志并触发预览刷新
-    useRawJsonPluginMarket.js: T显编辑器插件市场：分页搜索/分类标签筛选、IndexedDB 列表缓存、版本号刷新、发现/安装/更新（仅按市场标识对应已安装插件）与提交审核（模块级单例）
+useRawJsonPluginMarket.js: T显编辑器插件市场：分页搜索/分类标签筛选、IndexedDB 列表缓存、版本号刷新、发现/安装/更新（仅按市场 uid 对应已安装插件）与提交审核（模块级单例）
     useRawJsonSimulator.js: T显编辑器预览模拟器状态与 localStorage 持久化（模块级单例）
     useRawJsonRenderMode.js: T显编辑器渲染模式（游戏 / JSON）状态与 localStorage 持久化（模块级单例）
     useClientOutdated.js: 接口代次淘汰的识别与处置，提示当前页面过期并触发一次更新检查（不强制刷新）
@@ -244,7 +244,7 @@ src:
     pluginPackage.js: T显编辑器插件包解析（.zip 的 manifest.json + 入口 + 图标 + 更新日志，或带 @plugin 清单的单文件 .js）
     pluginZip.js: T显编辑器已安装插件导出：最小 store ZIP 写入器与浏览器下载
     pluginDownloadProof.js: 插件下载计数的静默 SHA-256 工作量证明求解
-    pluginPersistence.js: 插件字段与 input.storage 的浏览器本地持久化，按插件身份编码命名空间并兼容旧键
+pluginPersistence.js: 插件字段与 input.storage 的浏览器本地持久化，按统一 uid 编码命名空间
     langPackFile.js: 语言包文件读取
     scrollToElement.js: 元素滚动定位到顶部对齐位置（带顶部留白与移动端 Chrome 重复滚动失效的规避）
     clipboard.js: 写剪贴板，非安全上下文下退回 execCommand，全站复制入口共用
