@@ -946,7 +946,18 @@ async function submitRegister() {
   registerSubmitting.value = true
   registerCodeCheck.value = { status: '', message: '' }
   try {
-    await verifyRegisterEmail(registerChallenge.value, registerCode.value)
+    const result = await verifyRegisterEmail(registerChallenge.value, registerCode.value)
+    if (result?.need2fa) {
+      if (!result.challenge) {
+        backToRegisterForm()
+        notify('验证码下发失败，请重新登录')
+        return
+      }
+      backToRegisterForm()
+      router.replace({ path: '/login', query: route.query })
+      enterCodeStep(result)
+      return
+    }
     router.replace(resolveRedirect())
   } catch (e) {
     handleRegisterVerifyError(e)
@@ -1699,8 +1710,6 @@ html[data-motion='reduced'] .auth-swap-leave-active {
   gap: 10px;
 }
 </style>
-
-
 
 
 

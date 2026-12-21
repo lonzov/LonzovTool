@@ -332,7 +332,7 @@ async function register(email, password, inviteCode, captcha = null, fallback = 
   return normalizeEmailVerification(payload)
 }
 
-/** 注册邮箱激活：验证码通过即建立会话 */
+/** 注册邮箱激活：验证码通过后可能直接建立会话，也可能继续两步验证 */
 async function verifyRegisterEmail(challenge, code) {
   if (!challenge) throw new AccountApiError('challenge_invalid', '验证已失效，请重新注册')
   if (!code) throw new AccountApiError('missing_code', '请填写验证码')
@@ -341,8 +341,17 @@ async function verifyRegisterEmail(challenge, code) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ challenge, code }),
   })
+  if (payload?.need_2fa) {
+    return {
+      need2fa: true,
+      challenge: typeof payload.challenge === 'string' ? payload.challenge : '',
+      maskedEmail: typeof payload.masked_email === 'string' ? payload.masked_email : '',
+      methods: Array.isArray(payload.methods) ? payload.methods.filter((m) => typeof m === 'string') : [],
+      emailResendAfter: Number(payload.email_resend_after) || 0,
+    }
+  }
   rememberSession(payload)
-  return payload
+  return { need2fa: false, payload }
 }
 
 async function resendRegisterEmailCode(challenge) {
