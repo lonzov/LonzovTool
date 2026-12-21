@@ -61,6 +61,7 @@ function notify(text) {
 }
 
 const MIN_PASSWORD_LENGTH = 8
+const INVITE_CODE_MAX_LENGTH = 32
 const TAB_LOGIN = 'login'
 const TAB_REGISTER = 'register'
 
@@ -641,7 +642,7 @@ function isValidEmailFormat(value) {
 /** 邀请码只做「有值且无空白」的粗判，合法性以服务端为准，不自己定字符集 */
 function inviteFormatUsable() {
   const value = inviteCode.value.trim()
-  return value.length > 0 && /^\S{4,64}$/.test(value)
+  return value.length >= 4 && value.length <= INVITE_CODE_MAX_LENGTH && !/\s/.test(value)
 }
 
 function clearRegisterChecks() {
@@ -1364,6 +1365,7 @@ onMounted(async () => {
                 <NInput
                   v-model:value="inviteCode"
                   type="text"
+                  :maxlength="INVITE_CODE_MAX_LENGTH"
                   spellcheck="false"
                   :placeholder="inviteRequired ? '请输入邀请码' : '有邀请码可填在这里'"
                   :disabled="registerSubmitting || registerSending"
