@@ -190,7 +190,7 @@ const enableSent = ref(false)
 const { remaining: enableRemaining, start: startEnableCountdown, reset: resetEnableCountdown } =
   useResendCountdown()
 
-const twoFactorEnabled = computed(() => !!account.value?.email2faEnabled)
+const emailTwoFactorEnabled = computed(() => !!account.value?.email2faEnabled)
 const canManageTwoFactor = computed(() => account.value?.canEnterConsole !== true)
 
 async function onTwoFactorSwitch(next) {
@@ -242,7 +242,7 @@ async function confirmEnable() {
     await accountApi.confirmEnable(enableCode.value)
     enableModal.value = false
     resetEnableState()
-    message.success('两步验证已开启')
+    message.success('邮箱验证码已开启')
     await refresh()
   } catch (e) {
     if (gotUnauthorized(e)) return
@@ -253,17 +253,20 @@ async function confirmEnable() {
 }
 
 async function disableTwoFactor() {
+  const hasOtherFactor = totpEnabled.value || passkeyCount.value > 0
   const confirmed = await confirmDialog({
-    title: '关闭两步验证',
-    message: '关闭后登录只需密码，账号安全性会降低。确定关闭吗？',
+    title: '关闭邮箱验证码',
+    message: hasOtherFactor
+      ? '关闭后登录不再校验邮箱验证码，仍可由动态口令或通行密钥完成两步验证。确定关闭吗？'
+      : '关闭后登录只需密码，账号安全性会降低。确定关闭吗？',
   })
   if (!confirmed) return
   try {
-    const token = await requireProof('关闭两步验证前需要确认是你本人')
+    const token = await requireProof('关闭邮箱验证码前需要确认是你本人')
     if (token == null) return
     await accountApi.disableTwoFactor(token)
     resetEnableState()
-    message.success('两步验证已关闭')
+    message.success('邮箱验证码已关闭')
     await refreshAfterSecondFactorChange()
   } catch (e) {
     if (gotUnauthorized(e)) return
@@ -445,6 +448,9 @@ const passkeysLoading = ref(false)
 const passkeyBusy = ref(false)
 const passkeyModal = ref(false)
 const passkeyCount = computed(() => Number(account.value?.passkeyCount) || 0)
+const twoFactorEnabled = computed(() => (
+  emailTwoFactorEnabled.value || totpEnabled.value || passkeyCount.value > 0
+))
 const passkeySupported = computed(
   () => typeof window !== 'undefined' && !!window.PublicKeyCredential && !!navigator.credentials,
 )
@@ -840,11 +846,11 @@ onMounted(async () => {
         <div class="info-row">
           <span class="info-label">邮箱验证码</span>
           <div class="info-main">
-            <span class="info-value">{{ twoFactorEnabled ? '已开启' : '未开启' }}</span>
+            <span class="info-value">{{ emailTwoFactorEnabled ? '已开启' : '未开启' }}</span>
           </div>
           <NSwitch
             v-if="canManageTwoFactor"
-            :value="twoFactorEnabled"
+            :value="emailTwoFactorEnabled"
             @update:value="onTwoFactorSwitch"
           />
         </div>
@@ -1036,8 +1042,8 @@ onMounted(async () => {
 
     <AppModal
       v-model:show="enableModal"
-      title="开启两步验证"
-      description="开启后登录需要邮箱验证码"
+      title="开启邮箱验证码"
+      description="开启后登录可用邮箱验证码完成两步验证"
       :max-width="420"
       :auto-focus="false"
       :actions="enableActions"
