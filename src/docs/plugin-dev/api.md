@@ -8,16 +8,16 @@
 
 ## 包格式与限制
 
-- **单文件 `.js`**：文件开头一个 `/* @plugin {JSON} */` 块（块内必须是严格JSON，必须在代码之前），后面接ES module。
+- **单文件 `.js`**：文件里一个 `/* @plugin {JSON} */` 块（块内必须是严格JSON；宿主取文件里第一个这样的块，建议写在文件开头），后面接ES module。
 - **`.zip` 包**：`manifest.json`、入口脚本（`entry`，默认 `index.js`）、可选图标、可选更新日志；压缩包内可以套一层目录。
-- 沙箱不加载外部模块：静态 `import`、动态 `import()` 与 `export … from` 都不可用；`eval` / `new Function` 被 CSP 禁用。所有代码必须打进入口文件。
+- 插件不能加载外部模块或文件：入口脚本必须自包含，`eval` / `new Function` 也被禁用。
 - 单文件与入口脚本都不超过2 MB。
 
 | 文件                                       | 限制                         |
 | ------------------------------------------ | ---------------------------- |
-| `manifest.json`                            | 64 KB                        |
+| `manifest.json` 或单文件清单块             | 64 KB                        |
 | 入口脚本                                   | 2 MB                         |
-| 图标 `icon.png` / `icon.jpg` / `icon.webp` | 512 KB；导入后压成64px缩略图 |
+| 图标 `icon.png` / `icon.jpg` / `icon.jpeg` / `icon.webp` | 512 KB；导入后压成64px缩略图 |
 | `changelog` 指向的markdown                 | 5 KB，必须是 `.md`           |
 | 解压后总大小                               | 8 MB                         |
 | 压缩包条目数                               | 200                          |
@@ -28,21 +28,23 @@
 
 | 字段          | 类型     | 必填 | 说明                                                                               |
 | ------------- | -------- | ---- | ---------------------------------------------------------------------------------- |
-| `id`          | string   | ✓    | 2–64位，字母、数字、点、下划线、短横线，以字母或数字开头；只在本作者命名空间内唯一 |
-| `name`        | string   | ✓    | 显示名称                                                                           |
-| `version`     | string   | ✓    | 2–4段数字，每段最多4位，如 `1.0.0`                                                 |
-| `apiVersion`  | number   |      | 目前只能为 `1`，缺省按1处理                                                        |
-| `author`      | string   |      | 自报署名；市场里的作者以提交账号为准，不参与身份判定                               |
-| `description` | string   |      | 卡片说明                                                                           |
-| `category`    | string   |      | 分类，缺省显示「生成器」                                                           |
-| `tags`        | string[] |      | 最多6个，每个最多20字                                                              |
-| `fields`      | object[] |      | 参数表单，见下一节                                                                 |
+| `id`          | string   | ✓    | 2–64位，以字母或数字开头，只含字母、数字、点、下划线、短横线；只在本作者命名空间内唯一；不能使用保留id `submissions`、`changelog`、`download`、`download-challenge` |
+| `name`        | string   | ✓    | 显示名称，1–80字                                                                   |
+| `version`     | string   | ✓    | 1–4段数字，每段1–4位，如 `1.0`、`1.0.0`、`1.0.0.1`                                 |
+| `apiVersion`  | number   |      | 目前只能为整数 `1`，缺省按1处理                                                     |
+| `author`      | string   |      | 自报署名，最多80字；市场里的作者以提交账号为准，不参与身份判定                     |
+| `description` | string   |      | 卡片说明，最多4000字                                                               |
+| `category`    | string   |      | 分类，最多40字，缺省显示「生成器」                                                 |
+| `tags`        | string[] |      | 最多6个，每个最多20字；数组元素必须是字符串                                        |
+| `fields`      | object[] |      | 参数表单，最多50项，见下一节                                                       |
 | `textInput`   | boolean  |      | 运行弹窗是否显示「输入文本」框，缺省 `true`；控制 `input.text` 是否可查看和编辑    |
-| `entry`       | string   |      | 仅zip：入口脚本相对路径，默认 `index.js`                                           |
-| `license`     | string   |      | `closed` / `no-modify` / `metadata-open` / `open-attribution` / `open`             |
-| `changelog`   | string   |      | 仅zip：更新日志的相对路径，必须以 `.md` 结尾                                       |
+| `entry`       | string   |      | 仅zip：入口脚本相对路径，默认 `index.js`；不能含 `..`，不能指向 `manifest.json`    |
+| `license`     | string   |      | 字符串或 `null`；`closed` / `no-modify` / `metadata-open` / `open-attribution` / `open` |
+| `changelog`   | string   |      | 仅zip：更新日志的相对路径，必须以 `.md` 结尾、不能含 `..`、不超过5 KB              |
 
-> `textInput` 控制的「输入文本」框装的是 `input.text`：从编辑器文本元素或编辑弹窗打开时自动填入元素当前文本，用户可临时修改后再生成；从已安装列表直接运行则为空。模板、展示等不读取原文本的插件建议设为 `false` 隐藏此框；隐藏后 `input.text` 仍会传入原文本，只是界面不可查看或修改。
+> 清单按类型严格校验，不会把数字、布尔自动转成字符串；`null` 只对明确允许的字段按缺省处理（如 `author`、`description`、`category`、`license`、`textInput`、`placeholder`），其余类型不符会在导入时报错。
+>
+> `textInput` 只接受布尔值；`null` 或缺省按 `true` 处理。它控制的「输入文本」框装的是 `input.text`：从编辑器文本元素或编辑弹窗打开时自动填入元素当前文本，用户可临时修改后再生成；从已安装列表直接运行则为空。模板、展示等不读取原文本的插件建议设为 `false` 隐藏此框；隐藏后 `input.text` 仍会传入原文本，只是界面不可查看或修改。
 
 ---
 
@@ -52,26 +54,28 @@
 
 | 属性          | 适用              | 说明                                                                                                                           |
 | ------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `key`         | 全部              | 必填；字母或下划线开头，后续字母、数字、下划线、点、短横线，最长32位；不能重复，不能用 `__proto__`、`prototype`、`constructor` |
-| `type`        | 全部              | `text` / `textarea` / `number` / `color` / `select` / `switch` / `checkbox`，缺省 `text`                                       |
-| `label`       | 全部              | 控件标题，缺省显示 `key`                                                                                                       |
+| `key`         | 全部              | 必填，字符串；ASCII字母或下划线开头，后续仅ASCII字母、数字、下划线、点、短横线，最长32位（`^[A-Za-z_][A-Za-z0-9_.-]{0,31}$`）；不能重复，不能用 `__proto__`、`prototype`、`constructor` |
+| `type`        | 全部              | `text` / `textarea` / `number` / `color` / `select` / `switch` / `checkbox`；可省略，缺省 `text`；显式 `null` 会被拒绝        |
+| `label`       | 全部              | 字符串，最多80字；缺省或空串回退显示 `key`；显式 `null` 会被拒绝                                                              |
 | `default`     | 全部              | 默认值，规则见下表                                                                                                             |
-| `placeholder` | text / textarea   | 输入提示                                                                                                                       |
-| `min` / `max` | number / checkbox | number：约束控件输入（**不会替插件校验**）；checkbox：最少/最多可选项数，不满足时无法生成                                      |
+| `placeholder` | text / textarea   | 字符串或 `null`，最多200字；缺失、`null`、空串按不显示处理                                                                      |
+| `min` / `max` | number / checkbox | number：有限数字（不能写成数字字符串），是控件输入限制（**不会替插件校验**）；checkbox：整数，最少/最多可选项数，不满足时无法生成 |
 | `options`     | select / checkbox | 必填且非空，最多100项；具体规则见下表及「选择控件」                                                                            |
 | `style`       | checkbox          | `check`（对号勾选，缺省）/ `circle`（圆形）/ `rounded`（圆角矩形）；整组统一，不能逐项配置                                     |
-| `multiple`    | checkbox          | 是否多选，缺省 `false`（单选）；三种样式都支持多选                                                                             |
-| `persist`     | 全部              | 为 `true` 时由宿主保存该字段值，下次打开运行弹窗恢复；只覆盖字段，`input.text` 不参与                                          |
+| `multiple`    | checkbox          | 布尔值，缺省 `false`（单选）；三种样式都支持多选                                                                               |
+| `persist`     | 全部              | 布尔值；为 `true` 时由宿主保存该字段值，下次打开运行弹窗恢复；只覆盖字段，`input.text` 不参与                                  |
 
 | `type`     | 控件        | 值的类型                                                | 缺省值                                                        |
 | ---------- | ----------- | ------------------------------------------------------- | ------------------------------------------------------------- |
 | `text`     | 单行输入    | string                                                  | `''`                                                          |
 | `textarea` | 多行输入    | string                                                  | `''`                                                          |
-| `number`   | 数字输入    | number                                                  | 初始取 `default`，不是数字时为 `0`；控件清空后是 `null`       |
+| `number`   | 数字输入    | number                                                  | 初始取 `default`，不能转成有限数字时为 `0`；控件清空后是 `null` |
 | `color`    | 取色器      | string，`#RRGGBB`                                       | `#FFFFFF`                                                     |
-| `select`   | 下拉选择    | 选项的 `value`                                          | `default` 不在选项中时取第一项                                |
+| `select`   | 下拉选择    | 选项的 `value`：字符串、有限数字、布尔或 `null`          | `default` 不在选项中时取第一项                                |
 | `switch`   | 开关        | boolean                                                 | 只有 `default: true` 才为开                                   |
 | `checkbox` | 复选/单选组 | 单选：选项的 `value` 或 `null`；多选：选项 `value` 数组 | 取 `default` 中有效值；单选无效时为 `null`，多选无效时为 `[]` |
+
+`select` 的 `options` 必填、1–100项：每项可以是标量，或 `{ label, value }`；`value` 支持字符串、有限数字、布尔或 `null`，`label` 是字符串、最多80字。
 
 ### 选择控件（`checkbox`）
 
@@ -81,7 +85,7 @@
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `style`               | 外观：`check`（缺省）对号勾选 / `circle` 圆形选择框 / `rounded` 圆角矩形选择框（与 `circle` 同结构，圆角更小）；整组统一                             |
 | `multiple`            | 缺省 `false`（单选）；三种样式都可以设为 `true` 多选                                                                                                 |
-| `options`             | 必填，1–100 项；每项 `{ label, value }`、`{ label, value, exclusive: true }` 或标量（`label` 同 `value`）；`value` 只能是字符串、数字或布尔且不重复  |
+| `options`             | 必填，1–100 项；每项 `{ label, value }`、`{ label, value, exclusive: true }` 或标量（`label` 同 `value`）；`value` 只能是字符串、有限数字或布尔，不能为 `null` 且不能重复 |
 | `exclusive`（选项内） | 设为 `true` 表示互斥项，仅多选生效：选中后只保留该项，其余选项置灰                                                                                   |
 | `min` / `max`         | 最少/最多可选项数。多选缺省 `0` 与选项数，须满足 `0 ≤ min ≤ max ≤ 选项数`；单选 `min` 只能为 `0`/`1`（缺省 0，1 即必选），`max` 只能为 `1`（缺省 1） |
 | `default`             | 默认选中值：单选写选项 `value`，多选写数组；不存在的值会被忽略，多选默认值同样受 `exclusive` 与 `max` 约束                                           |
@@ -120,9 +124,9 @@ export default {
 | `{ elements }`              | object[] | 1–100个顶层元素 | 替换目标元素，或整组追加到末尾                        |
 | `{ display: { markdown } }` | string   | 非空，≤20000    | 只在运行弹窗展示，不写入元素条                        |
 
-`generate` 抛出 `Error` 时，`message` 会显示在弹窗里，不会写入元素条；宿主没有字段级错误提示。
+`generate` 抛出 `Error` 时，`message` 会显示在弹窗里，不会写入元素条。选择控件的勾选数量不满足 `min`/`max` 时，宿主会在对应字段下方提示并阻止预览与生成；其它参数规则（如数字范围）仍需插件自己校验，抛错时把字段名和规则写进消息。
 
-`display` 只在运行弹窗里渲染 Markdown：渲染时禁用原始 HTML，也没有点击、输入和剪贴板，插件无法提供按钮或「点一下复制」这类交互；一次运行也只能返回一种结果。
+`display` 只在运行弹窗里渲染 Markdown：渲染时禁用原始HTML，插件不能添加按钮、输入框或自定义交互（代码块复制等标准Markdown行为由宿主渲染器提供）；一次运行也只能返回一种结果。展示区与更新日志不加载外链或相对路径图片：图片只支持 `data:image/png;base64,`、`data:image/jpeg;base64,`、`data:image/webp;base64,` 内联位图，其他来源会被丢弃、只保留 alt 文本。
 
 ---
 
@@ -143,16 +147,16 @@ export default {
 
 ## 格式化代码：样式码
 
-颜色码见 `palette`；样式码是另一组字符，只改样式、不改颜色：
+颜色码见 `palette`；样式码是另一组字符，`§l` / `§o` / `§k` 只改样式、不改颜色，`§r` 重置颜色与样式：
 
 | 代码 | 效果           |
 | ---- | -------------- |
 | `§l` | 粗体           |
 | `§o` | 斜体           |
-| `§k` | 乱码           |
+| `§k` | 随机字符       |
 | `§r` | 重置颜色与样式 |
 
-下划线和删除线是 Java 版特性，基岩版不支持。
+基岩版能用的文本样式只有加粗 `§l` 和斜体 `§o`；`§k` 是随机字符效果，`§r` 重置颜色与样式。`§m`、`§n` 在基岩版是材料色（红石、铜），不是删除线或下划线。下划线和删除线是 Java 版特性，基岩版不支持，不要写 `§N` 这类不存在的代码。
 
 ---
 
@@ -166,7 +170,7 @@ export default {
 | `hex`  | `#RRGGBB`                                     |
 | `name` | 中文颜色名                                    |
 
-顺序固定，没有reset项；需要重置样式时在字符串里写 `§r`。
+顺序固定，没有重置项；需要重置样式时在字符串里写 `§r`。
 
 ```js
 const green = palette.find((color) => color.code === 'a')
@@ -183,10 +187,11 @@ return { text: `§${green.code}一段绿色文字` }
 | `set(key, value)` | 写值，值必须能被 `JSON.stringify` 序列化 |
 | `remove(key)`     | 删除键                                   |
 
-- `key` 规则与参数 `key` 相同，最长32位，不能使用 `__proto__`、`prototype`、`constructor`。
-- 单个值序列化后 ≤32 KB；一次运行最多写100次。
-- 写入在本次生成成功后生效；预览阶段不会落盘。
+- `key` 规则与参数 `key` 相同：ASCII字母或下划线开头，后续仅ASCII字母、数字、下划线、点、短横线，最长32位；不能使用 `__proto__`、`prototype`、`constructor`。
+- 单个值序列化后 ≤32 KB；一次运行最多写100次；宿主读取时最多加载100个键。
+- 写入在本次生成成功后生效；预览阶段不会落盘（字段的 `persist` 在参数变更时即保存）。
 - 每个插件有独立的存储命名空间（按插件身份区分：本地导入用插件id，市场安装用 `作者uid/插件id`）；不同插件互不可见，具体键格式由宿主维护。
+- 字段 `persist` 与 `input.storage` 共用同一插件身份的存储空间，不要让 storage 的 key 和某个字段的 `key` 相同。
 - 存储不可用时写入被静默忽略；卸载插件不会清除数据。
 - 输入文本不是插件状态：每次运行都由编辑器带入，`storage` 和字段 `persist` 都不会保存它。
 
@@ -194,9 +199,10 @@ return { text: `§${green.code}一段绿色文字` }
 
 ## 运行限制
 
-- 每次运行新建一个与主站不同源的 sandbox iframe，插件代码在其中新建的 Worker 里执行；没有 DOM、Cookie、`localStorage`、`IndexedDB`、`CacheStorage` 或 Service Worker，也拿不到编辑器里的其它数据；CSP 禁止网络请求（`fetch`、XHR、`WebSocket`、动态 `import` 均不可用）。
+- 每次运行新建一个与主站不同源（opaque origin）的 sandbox iframe，插件代码在其中新建的 Worker 里执行；没有页面DOM、Cookie、`localStorage`、`IndexedDB`、`CacheStorage` 或 Service Worker，也读不到编辑器里的其它状态；不能加载外部模块，CSP 禁止网络请求（`fetch`、XHR、`WebSocket` 等不可用）。插件只会收到本次运行的输入：`input.text`、`input.options`、`input.palette`、`input.plugin`、`input.storage`。
 - 单次运行5秒（含模块加载），超时终止。
 - 输出上限：单个文本元素20000字；一次运行 text / elements / display 合计100000字；`elements` 最多100个；`translate` 的 `with` 参数最多100个、`with.rawtext` 递归展开最多1000个元素；返回值序列化后不超过1 MB。
+- 展示区与更新日志渲染Markdown时禁用原始HTML，也不加载外链或相对路径图片（只支持 `data:image/(png|jpeg|webp);base64,` 内联位图）。
 - 可以用 `console.log` 调试，输出在浏览器控制台；每次运行都是新的Worker，不要依赖跨次运行的全局变量。
 - 参数改动后约350ms自动重跑预览，上一轮未完成会被取消；预览最多渲染20000字，超出会省略预览（不影响生成）。
 
@@ -204,9 +210,9 @@ return { text: `§${green.code}一段绿色文字` }
 
 ## 市场与版本
 
-- 市场完整标识为 `作者uid/插件id`，不同作者可以使用相同的本地 `id`。
+- 市场完整标识为 `作者uid/插件id`，不同作者可以使用相同的本地 `id`。本地导入的插件按本地 `id` 标识，可以和同 `id` 的市场安装版本同时存在、互不覆盖。
 - 同一个 `作者uid/插件id` 只保留最新通过的版本；安装/更新时保留启用状态。
-- `version` 必须递增，否则市场不会认为有新版本；版本号只按数字段逐位比较。
+- `version` 必须递增，否则市场不会认为有新版本；版本号只按数字段逐位比较（`1.2` 与 `1.2.0` 视为同一版本）。同版本修改源码或影响运行的清单字段，会在审核上架时被拒（`version_not_bumped`；只改展示信息除外）；低于已上架过的最高版本会被拒（`version_regression`）。审核编辑改源码时版本也必须高于已上架过的最高版本，同版本返回 `source_edit_requires_version_bump`。
 - `license: closed` 时已安装页的「下载插件包」置灰；`open` 等档位允许导出和修改。
 - 只有zip包能带 `changelog`；市场检测到更新时展示「更新日志」入口。
-- 提交入口在编辑器「已安装」卡片的「…」菜单里；提交需要登录账号并通过控制台审核，作者显示为提交账号的昵称（注销账号显示「已注销+uid」）。
+- 提交入口在编辑器「已安装」中本地导入卡片的「…」菜单里；从市场安装的版本不能提交。提交需要登录账号并通过控制台审核，作者显示为提交账号的昵称（注销账号显示「已注销+uid」）。审核通过后，用户可在市场或已安装卡片的「查看详情」里看到提交时填写的详细说明（最多4000字）、开源声明与标签。
