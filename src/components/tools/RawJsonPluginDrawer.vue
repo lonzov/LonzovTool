@@ -479,7 +479,7 @@ async function downloadPlugin(plugin) {
     const manifest = { ...plugin }
     for (const key of [
       'uid', 'iconUrl', 'fileName', 'bytes', 'enabled', 'installedAt',
-      'changelog', 'changelogPath',
+      'changelog', 'changelogPath', 'summary',
     ]) {
       delete manifest[key]
     }

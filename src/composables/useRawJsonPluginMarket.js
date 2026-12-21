@@ -559,19 +559,17 @@ export async function installMarketPlugin(item) {
   }
   let manifest
   try {
-    manifest = normalizeManifest(detail.manifest)
+    manifest = normalizeManifest({
+      ...detail.manifest,
+      name: detail.name || detail.manifest.name,
+      description: typeof detail.description === 'string' ? detail.description : detail.manifest.description,
+      category: typeof detail.category === 'string' ? detail.category : detail.manifest.category,
+      tags: Array.isArray(detail.tags) ? detail.tags : detail.manifest.tags,
+    })
   } catch (error) {
     throw new Error(`市场插件清单不合法：${error.message}`, { cause: error })
   }
   if (manifest.id !== item.plugin_id) throw new Error('市场插件清单与条目 id 不一致')
-  // 市场展示字段以提交/审核结果为准：审核改过名称、简介、分类、标签时，
-  // 安装后的卡片与导出包也要跟市场一致，不能沿用作者原清单里的旧值
-  manifest.name = String(detail.name || manifest.name).trim() || manifest.name
-  if (detail.description) manifest.description = String(detail.description).trim()
-  if (detail.category) manifest.category = String(detail.category).trim()
-  if (Array.isArray(detail.tags) && detail.tags.length) {
-    manifest.tags = detail.tags.map(tag => String(tag)).slice(0, 6)
-  }
   // 市场包没有经过 zip 解析，本地导入的体积上限必须在这里补一份：
   // 接口异常/被篡改时前端不能把超大源码原样写进 IndexedDB
   const source = detail.source
@@ -603,6 +601,7 @@ export async function installMarketPlugin(item) {
       changelog,
       author: detail.author || item.author || '',
       authorUid: Number(detail.author_uid || item.author_uid) || 0,
+      summary: String(detail.summary ?? item.summary ?? '').trim(),
     },
     { overwrite: true, uid: item.plugin_key },
   )

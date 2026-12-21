@@ -188,7 +188,7 @@ export function findInstalledPlugin(uid) {
  * 安装或覆盖插件。
  * 同一 uid 已存在且未显式覆盖时返回 { needsConfirm: true }，由界面决定是否提示。
  * 市场安装传 plugin_key，本地导入默认 local:<manifest.id>；两者互不覆盖。
- * @param {{ manifest: object, source: string, iconUrl?: string, fileName?: string, bytes?: number }} draft
+ * @param {{ manifest: object, source: string, iconUrl?: string, fileName?: string, bytes?: number, summary?: string }} draft
  * @param {{ overwrite?: boolean, uid?: string, preserveOrder?: boolean }} [options]
  */
 export async function installPlugin(draft, { overwrite = false, uid = '', preserveOrder = false } = {}) {
@@ -207,6 +207,7 @@ export async function installPlugin(draft, { overwrite = false, uid = '', preser
   const meta = toStorable({
     ...draft.manifest,
     uid: installedUid,
+    summary: String(draft.summary || '').trim(),
     author: draft.author || draft.manifest.author || '',
     author_uid: Number(draft.authorUid || 0) || 0,
     iconUrl: draft.iconUrl || '',
