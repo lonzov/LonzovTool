@@ -1,5 +1,6 @@
 <script setup>
-import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, h, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { NCascader, NCollapseTransition, NCode, NDropdown, NDynamicTags, NDrawer, NDrawerContent, NIcon, NInput, NPagination, NProgress, NSelect, NSkeleton, NTooltip, useMessage } from 'naive-ui'
 import {
   ArrowClockwise24Regular, ArrowDownload24Regular, ArrowUndo24Regular, ArrowUpload24Regular,
@@ -18,12 +19,13 @@ import { useMobileSheet } from '../../composables/useMobileSheet.js'
 import { consoleFetch } from '../consoleRequest.js'
 import { usePermissions } from '../usePermissions.js'
 import { useSensitiveTrust } from '../useSensitiveTrust.js'
-import { prepareIcon } from '../../utils/iconUpload.js'
+import { prepareImage } from '../../utils/iconUpload.js'
 import { buildPluginZip, downloadBlob } from '../../utils/pluginZip.js'
 import { PLUGIN_LICENSES, PLUGIN_LICENSE_MAP } from '../../utils/pluginRuntime.js'
 import { clearReviewDraft, loadReviewDraft, saveReviewDraft } from '../pluginReviewDraft.js'
 
 const message = useMessage()
+const route = useRoute()
 const { ensureTrust, ensureReceipt } = useSensitiveTrust()
 const { isMobile } = useIsMobile()
 const { can, account: consoleAccount } = usePermissions()
@@ -113,8 +115,20 @@ const avatars = computed(() => new Map(items.value.map(item => [item.id, avatarD
 const drawerOpen = ref(false)
 const detail = ref(null)
 const detailLoading = ref(false)
+const detailError = ref('')
 const note = ref('')
 const acting = ref(false)
+const reviewBlock = ref(null)
+const detailReady = computed(() => (
+  !detailLoading.value && !detailError.value && Boolean(detail.value?.state_sha256)
+))
+const notePlaceholder = computed(() => {
+  if (detailError.value) return '详情读取失败，暂时不能填写备注'
+  if (detailLoading.value) return '正在读取详情…'
+  return '拒绝或下架时必填，会展示给提交者；通过时可留空'
+})
+let detailSeq = 0
+let openIntent = 0
 
 const EDIT_FIELD_LABELS = {
   name: '名称',
@@ -134,7 +148,6 @@ const editForm = ref(createEditForm(null))
 const editRestored = ref(false)
 const iconBusy = ref(false)
 const iconInputRef = ref(null)
-const reviewEditSectionRef = ref(null)
 let draftTimer = null
 // 打开详情时先重置表单再异步读草稿，期间不能让 watch 把草稿当成「已还原为原始值」清掉
 let draftWatchPaused = false
@@ -157,27 +170,34 @@ function menuIcon(component, color) {
 const detailMoreOptions = computed(() => {
   const item = detail.value
   if (!item) return []
+  const notReady = !detailReady.value
   const options = []
-  if (item.status === 'approved') {
-    options.push({ label: '撤回为待审核', key: 'pending', icon: menuIcon(ArrowUndo24Regular) })
+  if (item.status === 'approved' && item.can_review) {
+    options.push({
+      label: '撤回为待审核',
+      key: 'pending',
+      icon: menuIcon(ArrowUndo24Regular),
+      disabled: notReady,
+    })
   }
   options.push({
     label: '下载插件包',
     key: 'download',
     icon: menuIcon(ArrowDownload24Regular),
-    disabled: detailLoading.value || !item.source,
+    disabled: notReady || !item.manifest || !item.source,
   })
   options.push({
     label: '封禁提交者',
     key: 'ban',
     icon: menuIcon(LockClosed24Regular),
-    disabled: !canBanSubmitter.value,
+    disabled: notReady || !canBanSubmitter.value,
   })
   options.push({
     label: '删除',
     key: 'delete',
     icon: menuIcon(Delete24Regular, 'var(--destructive)'),
     props: { style: 'color: var(--destructive)' },
+    disabled: notReady,
   })
   return options
 })
@@ -185,8 +205,12 @@ const detailMoreOptions = computed(() => {
 function downloadSubmission() {
   const item = detail.value
   if (!item) return
+  if (!detailReady.value) {
+    message.warning(detailError.value ? '详情读取失败，请重试后再下载' : '正在读取详情，请稍后再试')
+    return
+  }
   if (!item.manifest || !item.source) {
-    message.warning('详情还在读取，请稍后再试')
+    message.warning('详情缺少清单或源码，无法打包下载')
     return
   }
   try {
@@ -218,7 +242,10 @@ function onMoreSelect(key) {
     removeItem(item)
     return
   }
-  review(item, key)
+  if (key === 'pending') {
+    if (!item.can_review) return
+    review(item, key)
+  }
 }
 
 const analysis = ref(null)
@@ -226,9 +253,15 @@ const analysisJob = ref(null)
 const analysisConfigured = ref(false)
 const analysisLoading = ref(false)
 const analysisRunning = ref(false)
+const analysisStalled = ref(false)
+const analysisLoadFailed = ref(false)
 const analysisError = ref('')
 const analysisExpanded = ref(false)
+const analysisEditsStale = ref(false)
+const analysisContextSha = ref('')
 let analysisPollTimer = null
+let analysisSeq = 0
+let analysisForceRun = false
 
 const QUESTION_LABELS = {
   risk_level: '整体风险',
@@ -255,6 +288,24 @@ const CATEGORY_LABELS = {
 
 const analysisAnswers = computed(() => analysis.value?.result || {})
 const analysisBusy = computed(() => ['queued', 'running'].includes(analysisJob.value?.status))
+const analysisStale = computed(() => (
+  Boolean(analysis.value) && (
+    Boolean(analysis.value.stale)
+    || analysisEditsStale.value
+    || Boolean(
+      analysisContextSha.value
+      && detail.value?.state_sha256
+      && analysisContextSha.value !== detail.value.state_sha256
+    )
+  )
+))
+const analysisButtonText = computed(() => {
+  if (analysisRunning.value) {
+    return analysisJob.value?.status === 'queued' ? '排队中…' : '分析中…'
+  }
+  if (analysisBusy.value && analysisStalled.value) return '继续查询'
+  return analysis.value ? '重新分析' : '运行分析'
+})
 
 const answersComplete = computed(() => {
   const answers = analysisAnswers.value
@@ -282,7 +333,10 @@ const suggestion = computed(() => {
   if (analysisBusy.value) {
     return { tone: 'warning', text: '分析任务进行中，请等待结果' }
   }
-  if (analysis.value.stale) {
+  if (hasEdits.value) {
+    return { tone: 'warning', text: '审核修改尚未应用，当前报告基于修改前内容，不能作为新内容的判断依据' }
+  }
+  if (analysisStale.value) {
     return { tone: 'warning', text: '报告已过期，请重新分析后再判断' }
   }
   if (!answersComplete.value) {
@@ -445,6 +499,21 @@ function formatBytes(bytes) {
     : `${(value / 1024 / 1024).toFixed(1)} MB`
 }
 
+function retryHint(seconds) {
+  const value = Number(seconds) || 0
+  if (value <= 0) return ''
+  if (value < 60) return `约 ${Math.ceil(value)} 秒后可重试`
+  if (value < 3600) return `约 ${Math.ceil(value / 60)} 分钟后可重试`
+  return `约 ${Math.ceil(value / 3600)} 小时后可重试`
+}
+
+function errorMessage(error, fallback) {
+  const text = error?.message || fallback
+  const hint = retryHint(error?.retryAfterSeconds)
+  if (!hint || /秒后|分钟后|小时后/.test(text)) return text
+  return `${text}（${hint}）`
+}
+
 async function load({ clear = false } = {}) {
   const version = ++requestVersion
   loading.value = true
@@ -546,6 +615,11 @@ function formatShortTime(ts) {
 }
 
 function openBanModal() {
+  if (!detailReady.value) {
+    message.warning(detailError.value ? '详情读取失败，请重试后再操作' : '正在读取详情，请稍后再试')
+    return
+  }
+  if (!canBanSubmitter.value) return
   const ownerUid = Number(detail.value?.owner_uid) || 0
   if (!ownerUid) return
   banTarget.value = { uid: ownerUid, label: detail.value?.account || '' }
@@ -561,35 +635,78 @@ function onDrawerShow(show) {
   }
 }
 
-async function openItem(item) {
-  await flushDraftSave()
-  drawerOpen.value = true
-  detail.value = item
-  note.value = item.review_note || ''
-  detailLoading.value = true
-  draftWatchPaused = true
-  editOpen.value = false
-  editRestored.value = false
-  resetEditForm(item)
+function resetAnalysisState() {
+  analysisSeq += 1
   stopAnalysisPoll()
   analysis.value = null
   analysisJob.value = null
   analysisRunning.value = false
+  analysisStalled.value = false
+  analysisLoadFailed.value = false
   analysisError.value = ''
   analysisExpanded.value = false
+  analysisEditsStale.value = false
+  analysisContextSha.value = ''
+  analysisForceRun = false
+}
+
+function beginOpen(item) {
+  drawerOpen.value = true
+  detail.value = item
+  detailError.value = ''
+  detailLoading.value = true
+  draftWatchPaused = true
+  editOpen.value = false
+  editRestored.value = false
+  reviewBlock.value = null
+  note.value = ''
+  resetEditForm(item)
+  resetAnalysisState()
   loadHljs()
   loadAnalysis(item.id)
+}
+
+async function fetchDetail(item, { preloaded = null } = {}) {
+  const seq = ++detailSeq
+  detailLoading.value = true
+  detailError.value = ''
+  draftWatchPaused = true
   try {
-    detail.value = await consoleFetch(`/api/v1/console/plugins/${item.id}`)
-    note.value = detail.value.review_note || ''
-    resetEditForm(detail.value)
-    await restoreReviewDraft(detail.value)
+    const full = preloaded || await consoleFetch(`/api/v1/console/plugins/${item.id}`)
+    if (seq !== detailSeq || detail.value?.id !== item.id) return
+    if (!full?.state_sha256) throw new Error('详情数据不完整，请重试')
+    detail.value = full
+    if (analysis.value && !analysisContextSha.value) {
+      analysisContextSha.value = full.state_sha256
+    }
+    note.value = full.status === 'rejected' ? (full.review_note || '') : ''
+    resetEditForm(full)
+    await restoreReviewDraft(full, seq)
   } catch (error) {
-    errorText.value = error?.message || '读取详情失败'
+    if (seq !== detailSeq || detail.value?.id !== item.id) return
+    detailError.value = errorMessage(error, '读取详情失败，请重试')
   } finally {
-    draftWatchPaused = false
-    detailLoading.value = false
+    if (seq === detailSeq && detail.value?.id === item.id) {
+      draftWatchPaused = false
+      detailLoading.value = false
+    }
   }
+}
+
+function retryDetail() {
+  const item = detail.value
+  if (!item?.id || detailLoading.value) return
+  fetchDetail(item)
+}
+
+async function openItem(item, { preloaded = null } = {}) {
+  const target = preloaded || item
+  if (!target?.id) return
+  const intent = ++openIntent
+  await flushDraftSave()
+  if (intent !== openIntent) return
+  beginOpen(target)
+  await fetchDetail(target, { preloaded })
 }
 
 function createEditForm(item) {
@@ -683,6 +800,23 @@ function validateEditForm() {
     message.error('入口源码不能为空')
     return false
   }
+  // 更新日志正文与清单里的 changelog 路径必须同时存在或同时移除，否则后端会 422；
+  // 前端先提示，避免审核员填完正文才发现还要去改清单。
+  const manifestForChangelog = parseManifestText(editForm.value.manifestText)
+  if (manifestForChangelog) {
+    const changelogPath = typeof manifestForChangelog.changelog === 'string'
+      ? manifestForChangelog.changelog.trim()
+      : ''
+    const changelogText = String(editForm.value.changelog || '').trim()
+    if (changelogText && !changelogPath) {
+      message.error('填写了更新日志，但清单没有 changelog 路径；请在清单里加上例如 "changelog": "changelog.md"')
+      return false
+    }
+    if (!changelogText && changelogPath) {
+      message.error('清单仍指向更新日志文件；清空正文时请同时在清单里移除 changelog 字段')
+      return false
+    }
+  }
   return true
 }
 
@@ -705,10 +839,11 @@ async function flushDraftSave() {
   })
 }
 
-async function restoreReviewDraft(item) {
+async function restoreReviewDraft(item, seq) {
   // 审核编辑只在待审核状态生效；其它状态不恢复（草稿留到条目回到待审核时再用）
   if (item.status !== 'pending') return
   const draft = await loadReviewDraft(draftUid.value, item.id)
+  if (seq !== detailSeq || detail.value?.id !== item.id) return
   if (!draft || draft.sha !== item.state_sha256 || !draft.form) {
     if (draft) await clearReviewDraft(draftUid.value, item.id)
     return
@@ -718,17 +853,18 @@ async function restoreReviewDraft(item) {
   editRestored.value = true
 }
 
-async function clearDraft() {
+async function clearDraft(submissionId = detail.value?.id) {
   if (draftTimer) {
     clearTimeout(draftTimer)
     draftTimer = null
   }
-  if (detail.value) await clearReviewDraft(draftUid.value, detail.value.id)
+  if (submissionId) await clearReviewDraft(draftUid.value, submissionId)
 }
 
 function discardEdits() {
   resetEditForm(detail.value)
   editRestored.value = false
+  reviewBlock.value = null
   clearDraft()
 }
 
@@ -745,13 +881,36 @@ function readFileAsDataUrl(file) {
   })
 }
 
+const ICON_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp']
+const ICON_MAX_DECODED_BYTES = 64 * 1024
+
+/** 后端按解码后的原始字节判断 64 KB 上限，base64 字符数不能直接当体积 */
+function dataUrlByteLength(dataUrl) {
+  const match = /^data:[^;,]+;base64,(.*)$/.exec(String(dataUrl || ''))
+  if (!match) return Infinity
+  try {
+    return atob(match[1]).length
+  } catch {
+    return Infinity
+  }
+}
+
 async function onIconFileChange(event) {
   const file = event.target.files?.[0]
   event.target.value = ''
   if (!file) return
+  const extension = (file.name.split('.').pop() || '').toLowerCase()
+  if (!ICON_EXTENSIONS.includes(extension)) {
+    message.error('图标仅支持 PNG、JPEG 或 WEBP 格式')
+    return
+  }
   iconBusy.value = true
   try {
-    const prepared = await prepareIcon(file)
+    const prepared = await prepareImage(
+      file,
+      { maxWidth: 128, maxHeight: 128, quality: 0.82 },
+      '图标',
+    )
     if (prepared.error) {
       message.error(prepared.error)
       return
@@ -759,6 +918,10 @@ async function onIconFileChange(event) {
     const dataUrl = await readFileAsDataUrl(prepared.file)
     if (!dataUrl) {
       message.error('读取图片失败，请换一张')
+      return
+    }
+    if (dataUrlByteLength(dataUrl) > ICON_MAX_DECODED_BYTES) {
+      message.error('图标压缩后仍超过 64 KB，请换一张更简单的图片')
       return
     }
     editForm.value.icon = dataUrl
@@ -796,6 +959,8 @@ function applyAnalysisPayload(payload) {
   analysisConfigured.value = Boolean(payload?.configured)
   analysis.value = payload?.analysis || null
   analysisJob.value = payload?.job || null
+  analysisContextSha.value = detail.value?.state_sha256 || ''
+  if (!analysis.value) analysisEditsStale.value = false
 }
 
 function scheduleAnalysisPoll(id) {
@@ -808,70 +973,147 @@ function scheduleAnalysisPoll(id) {
 
 async function pollAnalysis(id) {
   if (!drawerOpen.value || detail.value?.id !== id) return
+  const seq = ++analysisSeq
   try {
     const payload = await consoleFetch(`/api/v1/console/plugins/${id}/analysis`)
+    if (seq !== analysisSeq || !drawerOpen.value || detail.value?.id !== id) return
     applyAnalysisPayload(payload)
+    analysisLoadFailed.value = false
+    analysisError.value = ''
     if (analysisBusy.value) {
+      analysisStalled.value = false
       scheduleAnalysisPoll(id)
       return
     }
     analysisRunning.value = false
+    analysisStalled.value = false
     const job = analysisJob.value
     if (job?.status === 'success') {
+      if (analysisForceRun) {
+        analysisEditsStale.value = false
+        analysisForceRun = false
+      }
       message.success('辅助审查已完成')
     } else if (job?.status === 'failed') {
       analysisError.value = job.error || '辅助审查失败，请稍后重试'
       message.error(analysisError.value)
     }
   } catch (error) {
+    if (seq !== analysisSeq || !drawerOpen.value || detail.value?.id !== id) return
     analysisRunning.value = false
-    analysisError.value = error?.message || '读取辅助审查状态失败'
+    analysisStalled.value = analysisBusy.value
+    analysisError.value = errorMessage(error, '读取辅助审查状态失败')
   }
 }
 
 async function loadAnalysis(id) {
+  stopAnalysisPoll()
+  const seq = ++analysisSeq
   analysisLoading.value = true
+  analysisLoadFailed.value = false
+  analysisError.value = ''
   try {
     const payload = await consoleFetch(`/api/v1/console/plugins/${id}/analysis`)
+    if (seq !== analysisSeq || detail.value?.id !== id) return
     applyAnalysisPayload(payload)
-    if (analysisJob.value?.status === 'failed') {
+    analysisError.value = ''
+    analysisLoadFailed.value = false
+    if (analysisJob.value?.status === 'failed' && !analysisBusy.value) {
       analysisError.value = analysisJob.value.error || '辅助审查失败，请稍后重试'
     }
     if (analysisBusy.value) {
       analysisRunning.value = true
+      analysisStalled.value = false
       scheduleAnalysisPoll(id)
+    } else {
+      analysisRunning.value = false
+      analysisStalled.value = false
     }
   } catch (error) {
-    analysisError.value = error?.message || '读取辅助审查失败'
+    if (seq !== analysisSeq || detail.value?.id !== id) return
+    analysisLoadFailed.value = true
+    analysisError.value = errorMessage(error, '读取辅助审查失败')
+    analysisRunning.value = false
+    analysisStalled.value = analysisBusy.value
   } finally {
-    analysisLoading.value = false
+    if (seq === analysisSeq && detail.value?.id === id) analysisLoading.value = false
   }
+}
+
+function retryLoadAnalysis() {
+  const id = detail.value?.id
+  if (!id || analysisLoading.value || analysisRunning.value) return
+  loadAnalysis(id)
 }
 
 async function runAnalysis() {
-  if (!detail.value || analysisRunning.value) return
+  if (!detailReady.value || analysisLoading.value || analysisRunning.value) return
+  const id = detail.value?.id
+  if (!id) return
+  // 轮询中断但后台任务仍在：先重新读取状态，任务已结束或仍在跑都直接复用，避免 force 重复入队
+  if (analysisBusy.value) {
+    await loadAnalysis(id)
+    return
+  }
+  const force = Boolean(analysis.value)
+  const seq = ++analysisSeq
   analysisRunning.value = true
+  analysisStalled.value = false
   analysisError.value = ''
   try {
-    const payload = await consoleFetch(`/api/v1/console/plugins/${detail.value.id}/analysis`, {
+    const payload = await consoleFetch(`/api/v1/console/plugins/${id}/analysis`, {
       method: 'POST',
-      body: JSON.stringify({ force: false }),
+      body: JSON.stringify({ force }),
     })
+    if (seq !== analysisSeq || detail.value?.id !== id) return
     applyAnalysisPayload(payload)
     if (analysisBusy.value) {
-      scheduleAnalysisPoll(detail.value.id)
+      analysisForceRun = force
+      analysisStalled.value = false
+      scheduleAnalysisPoll(id)
+      return
+    }
+    analysisRunning.value = false
+    analysisStalled.value = false
+    const job = analysisJob.value
+    if (job?.status === 'failed') {
+      analysisError.value = job.error || '辅助审查失败，请稍后重试'
+      message.error(analysisError.value)
+    } else if (analysis.value) {
+      if (force) {
+        analysisEditsStale.value = false
+        analysisForceRun = false
+      }
+      message.success('已是最新报告')
     } else {
-      analysisRunning.value = false
-      message.success('辅助审查已完成')
+      message.info('未生成新的分析结果，请稍后重试')
     }
   } catch (error) {
+    if (seq !== analysisSeq || detail.value?.id !== id) return
     analysisRunning.value = false
-    analysisError.value = error?.message || '辅助审查失败，请稍后重试'
+    analysisError.value = errorMessage(error, '辅助审查失败，请稍后重试')
   }
 }
 
+function fillVersionBumpRejectNote() {
+  note.value = reviewBlock.value?.note
+    || '审核修改了入口源码，但版本号与当前上架版本相同；请提升版本号后重新提交。'
+  reviewBlock.value = null
+  message.info('已填入拒绝备注，请确认后点击「拒绝」')
+}
+
 async function review(item, status) {
-  const fromStatus = item?.status || ''
+  if (!detailReady.value || !detail.value?.state_sha256) {
+    message.warning(detailError.value ? '详情读取失败，请重试后再审核' : '正在读取详情，请稍后再审核')
+    return
+  }
+  if (!item || item.id !== detail.value.id) return
+  if (!detail.value.can_review) {
+    message.warning('不能审核自己提交的插件，请让其他审核员处理')
+    return
+  }
+  if (acting.value) return
+  const fromStatus = item.status || ''
   const unpublishing = status === 'rejected' && fromStatus === 'approved'
   if (status === 'rejected' && !note.value.trim()) {
     message.warning(unpublishing ? '下架时请填写原因，提交者会看到这段说明' : '拒绝时请填写原因，提交者会看到这段说明')
@@ -887,10 +1129,11 @@ async function review(item, status) {
       danger: true,
     })
     if (!discard) return
-    await clearDraft()
-    resetEditForm(item)
+    await clearDraft(item.id)
+    resetEditForm(detail.value)
     editOpen.value = false
     editRestored.value = false
+    reviewBlock.value = null
   }
   let edits = null
   if (status === 'approved' && editing) {
@@ -928,21 +1171,34 @@ async function review(item, status) {
   if (!(await ensureTrust())) return
   acting.value = true
   try {
+    const oldNote = (item.review_note || '').trim()
+    const typedNote = note.value.trim()
+    // 重新打开待审核时预填的旧拒绝原因不是新备注，不能随 pending 再写回并带进通知
+    const noteToSend = status === 'pending' && fromStatus === 'rejected' && typedNote === oldNote
+      ? ''
+      : typedNote
     const body = {
       status,
-      note: note.value.trim(),
-      expected_sha256: detail.value?.state_sha256 || '',
+      note: noteToSend,
+      expected_sha256: detail.value.state_sha256,
     }
     if (edits) body.edits = edits
     const updated = await consoleFetch(`/api/v1/console/plugins/${item.id}/review`, {
       method: 'POST',
       body: JSON.stringify(body),
     })
-    detail.value = updated
-    await clearDraft()
-    resetEditForm(updated)
-    editOpen.value = false
-    editRestored.value = false
+    const stillCurrent = detail.value?.id === item.id
+    if (stillCurrent) {
+      detail.value = updated
+      detailError.value = ''
+      note.value = ''
+      reviewBlock.value = null
+      resetEditForm(updated)
+      editOpen.value = false
+      editRestored.value = false
+      if (edits && analysis.value) analysisEditsStale.value = true
+    }
+    await clearDraft(item.id)
     message.success(
       status === 'approved'
         ? '已通过并上架'
@@ -953,20 +1209,35 @@ async function review(item, status) {
     // 审核后条目可能不再属于当前状态页签，本页因此变空时回退一页
     const leavesFilter = Boolean(filter.value) && filter.value !== updated?.status
     if (leavesFilter && items.value.length <= 1 && page.value > 1) page.value -= 1
+    if (stillCurrent && updated?.id) loadAnalysis(updated.id)
     await load({ clear: leavesFilter })
   } catch (error) {
     if (error?.code === 'submission_changed') {
-      await clearDraft()
+      await clearDraft(item.id)
+      resetEditForm(detail.value)
+      editOpen.value = false
+      editRestored.value = false
       message.error('提交内容已更新，本地草稿已放弃，请重新审核')
       await openItem(item)
       return
     }
     if (error?.code === 'source_edit_requires_version_bump') {
-      // 后端要求改源码时必须升版本号；直接展开并滚到「审核修改」，审核员就地改清单里的 version
-      editOpen.value = true
-      message.warning(error?.message || '修改源码时必须同步提高版本号，请在清单里修改 version 后重新提交')
-      await nextTick()
-      reviewEditSectionRef.value?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      // 清单版本前后端都锁定，不能就地改；只能拒绝并让作者升版本后重新提交
+      reviewBlock.value = {
+        action: 'fill-reject-note',
+        message: '审核修改了入口源码，但版本与当前上架版本相同，已安装用户不会收到更新。请拒绝本次提交，并让作者升版本后重新提交。',
+        note: '审核修改了入口源码，但版本号与当前上架版本相同；请提升版本号后重新提交。',
+      }
+      message.warning('修改入口源码需作者升版本后重新提交，不能直接通过')
+      return
+    }
+    if (error?.code === 'version_not_bumped') {
+      reviewBlock.value = {
+        action: 'fill-reject-note',
+        message: '版本号与已上架版本相同但内容有变化，已安装用户不会收到更新。请拒绝本次提交，并让作者升版本后重新提交。',
+        note: '版本号与已上架版本相同但内容有变化；请提升版本号后重新提交。',
+      }
+      message.warning('版本相同但内容有变化，需作者升版本后重新提交，不能直接通过')
       return
     }
     if (error?.code === 'invalid_transition') {
@@ -974,13 +1245,18 @@ async function review(item, status) {
       message.error(`${base}，请刷新后重试`)
       return
     }
-    message.error(error?.message || '审核失败，请稍后重试')
+    message.error(errorMessage(error, '审核失败，请稍后重试'))
   } finally {
     acting.value = false
   }
 }
 
 async function removeItem(item) {
+  if (!detailReady.value) {
+    message.warning(detailError.value ? '详情读取失败，请重试后再删除' : '正在读取详情，请稍后再试')
+    return
+  }
+  if (!item || item.id !== detail.value?.id || acting.value) return
   const confirmed = await confirmDialog({
     title: '删除插件提交',
     message: `删除「${item.name}」的提交记录？源码、图标等全部数据会一并删除，服务器上不会留下文件；已上架的版本会从市场下架。`,
@@ -999,26 +1275,62 @@ async function removeItem(item) {
     })
     drawerOpen.value = false
     detail.value = null
+    stopAnalysisPoll()
+    analysisRunning.value = false
     message.success('已删除')
     // 删掉的是本页最后一条时回退一页，避免停在一个已空的页码上
     if (items.value.length <= 1 && page.value > 1) page.value -= 1
     await load({ clear: true })
   } catch (error) {
-    message.error(error?.message || '删除失败，请稍后重试')
+    message.error(errorMessage(error, '删除失败，请稍后重试'))
   } finally {
     acting.value = false
+  }
+}
+
+let deepLinkSeq = 0
+
+async function openRequestedItem() {
+  const raw = Array.isArray(route.query.id) ? route.query.id[0] : route.query.id
+  const id = Number(raw)
+  if (!Number.isInteger(id) || id <= 0) return
+  const seq = ++deepLinkSeq
+  const existing = items.value.find(item => item.id === id)
+  if (existing) {
+    await openItem(existing)
+    return
+  }
+  try {
+    const full = await consoleFetch(`/api/v1/console/plugins/${id}`)
+    if (seq !== deepLinkSeq) return
+    if (!full?.id || !full?.state_sha256) throw new Error('详情数据不完整，请重试')
+    await openItem(full, { preloaded: full })
+  } catch (error) {
+    if (seq !== deepLinkSeq) return
+    message.error(errorMessage(error, '读取提交详情失败，请稍后重试'))
   }
 }
 
 onMounted(() => {
   load()
   loadHljs()
+  openRequestedItem()
+})
+
+watch(() => route.query.id, (value) => {
+  if (!value) {
+    deepLinkSeq += 1
+    return
+  }
+  openRequestedItem()
 })
 
 onBeforeUnmount(() => {
   clearTimeout(searchTimer)
   if (draftTimer) clearTimeout(draftTimer)
   stopAnalysisPoll()
+  deepLinkSeq += 1
+  openIntent += 1
 })
 </script>
 
@@ -1142,6 +1454,7 @@ onBeforeUnmount(() => {
             :aria-label="`${item.name} v${item.version}，${statusText(item)}`"
             @click="openItem(item)"
             @keydown.enter.prevent="openItem(item)"
+            @keydown.space.prevent="openItem(item)"
           >
             <div class="plugin-card-head">
               <span class="plugin-icon">
@@ -1241,6 +1554,17 @@ onBeforeUnmount(() => {
             </span>
           </div>
 
+          <div v-if="detailError" class="detail-state detail-state--error" role="alert">
+            <div class="detail-state-copy">
+              <strong>详情读取失败</strong>
+              <span>{{ detailError }}</span>
+            </div>
+            <AppButton variant="outline" size="sm" :loading="detailLoading" @click="retryDetail">
+              重试
+            </AppButton>
+          </div>
+          <p v-else-if="detailLoading" class="detail-state" role="status">正在读取详情…</p>
+
           <dl class="detail-meta">
             <div>
               <dt>提交账号</dt>
@@ -1268,11 +1592,11 @@ onBeforeUnmount(() => {
             </div>
             <div>
               <dt>源码哈希</dt>
-              <dd class="detail-hash">{{ detail.source_sha256 }}</dd>
+              <dd class="detail-hash">{{ detail.source_sha256 || '—' }}</dd>
             </div>
             <div>
               <dt>内容哈希</dt>
-              <dd class="detail-hash">{{ detail.state_sha256 }}</dd>
+              <dd class="detail-hash">{{ detail.state_sha256 || '—' }}</dd>
             </div>
             <div>
               <dt>审核时间</dt>
@@ -1290,40 +1614,46 @@ onBeforeUnmount(() => {
             <p class="detail-text">{{ detail.description }}</p>
           </section>
 
-          <section v-if="detail.changelog" class="detail-section">
+          <section v-if="detailReady && detail.changelog" class="detail-section">
             <h3 class="detail-section-title">更新日志</h3>
             <pre class="detail-text detail-changelog">{{ detail.changelog }}</pre>
           </section>
 
-          <section v-if="detail.manifest" class="detail-section">
+          <section v-if="detailLoading || detailReady" class="detail-section">
             <h3 class="detail-section-title">清单</h3>
             <div class="detail-code">
               <div class="detail-code-scroll">
-                <NCode
-                  v-if="hljs && !detailLoading"
-                  :hljs="hljs"
-                  :code="JSON.stringify(detail.manifest, null, 2)"
-                  language="json"
-                  word-wrap
-                />
-                <pre v-else class="detail-code-plain">{{ JSON.stringify(detail.manifest, null, 2) }}</pre>
+                <template v-if="detailReady">
+                  <NCode
+                    v-if="hljs && detail.manifest"
+                    :hljs="hljs"
+                    :code="JSON.stringify(detail.manifest, null, 2)"
+                    language="json"
+                    word-wrap
+                  />
+                  <pre v-else-if="detail.manifest" class="detail-code-plain">{{ JSON.stringify(detail.manifest, null, 2) }}</pre>
+                  <p v-else class="detail-text">该提交没有清单内容。</p>
+                </template>
+                <p v-else class="detail-text">正在读取详情…</p>
               </div>
             </div>
           </section>
 
-          <section class="detail-section">
+          <section v-if="detailReady || detailLoading" class="detail-section">
             <h3 class="detail-section-title">入口源码</h3>
             <div class="detail-code">
               <div class="detail-code-scroll">
-                <NCode
-                  v-if="hljs && !detailLoading"
-                  :hljs="hljs"
-                  :code="detail.source || ''"
-                  language="javascript"
-                  word-wrap
-                />
-                <pre v-else-if="!detailLoading" class="detail-code-plain">{{ detail.source || '' }}</pre>
-                <p v-else class="detail-text">读取中…</p>
+                <template v-if="detailReady">
+                  <NCode
+                    v-if="hljs"
+                    :hljs="hljs"
+                    :code="detail.source || ''"
+                    language="javascript"
+                    word-wrap
+                  />
+                  <pre v-else class="detail-code-plain">{{ detail.source || '' }}</pre>
+                </template>
+                <p v-else class="detail-text">正在读取详情…</p>
               </div>
             </div>
           </section>
@@ -1336,16 +1666,30 @@ onBeforeUnmount(() => {
                 variant="outline"
                 size="sm"
                 :loading="analysisRunning"
-                :disabled="analysisBusy"
+                :disabled="!detailReady || analysisLoading || analysisRunning"
                 @click="runAnalysis"
               >
-                {{ analysisBusy ? (analysisJob?.status === 'queued' ? '排队中…' : '分析中…') : (analysis ? '重新分析' : '运行分析') }}
+                {{ analysisButtonText }}
               </AppButton>
             </div>
 
-            <p v-if="analysisError" class="inline-hint inline-hint--error">{{ analysisError }}</p>
-            <p v-if="analysisBusy" class="analysis-meta">
+            <div v-if="analysisError" class="analysis-error" role="alert">
+              <span class="inline-hint inline-hint--error">{{ analysisError }}</span>
+              <AppButton
+                v-if="analysisLoadFailed"
+                variant="outline"
+                size="sm"
+                :disabled="analysisLoading"
+                @click="retryLoadAnalysis"
+              >
+                重试读取
+              </AppButton>
+            </div>
+            <p v-if="analysisBusy && analysisRunning" class="analysis-meta">
               {{ analysisJob?.status === 'queued' ? '分析任务排队中，结果会自动更新…' : '正在调用模型分析，结果会自动更新…' }}
+            </p>
+            <p v-else-if="analysisBusy && analysisStalled" class="analysis-meta">
+              后台分析仍在进行；点击「继续查询」重新获取结果，不会重复发起分析。
             </p>
 
             <template v-if="analysis">
@@ -1357,8 +1701,11 @@ onBeforeUnmount(() => {
                 <span class="analysis-verdict-text">{{ suggestion.text }}</span>
                 <span class="analysis-verdict-note">决策模型判断，仅供参考</span>
               </div>
-              <p v-if="analysis.stale" class="analysis-warn">
-                源码在分析后发生过变化，结论可能已过期，建议重新分析。
+              <p v-if="hasEdits" class="analysis-warn">
+                当前有未应用的审核修改，报告基于修改前内容；需重新分析或重新提交后查看。
+              </p>
+              <p v-if="analysisStale" class="analysis-warn">
+                源码或本次提交内容在分析后发生过变化，结论可能已过期，建议重新分析。
               </p>
 
               <div v-if="riskRow" class="analysis-row">
@@ -1467,15 +1814,14 @@ onBeforeUnmount(() => {
               </p>
             </template>
             <p v-else-if="analysisLoading" class="detail-text">读取中…</p>
-            <p v-else-if="analysisConfigured" class="detail-text">
+            <p v-else-if="!analysisLoadFailed && !analysisError && analysisConfigured" class="detail-text">
               还没有分析报告。分析只读取源码与静态事实，不执行插件。
             </p>
-            <p v-else class="detail-text">未配置辅助审查服务。</p>
+            <p v-else-if="!analysisLoadFailed && !analysisError" class="detail-text">未配置辅助审查服务。</p>
           </section>
 
           <section
-            v-if="detail.status === 'pending' && detail.can_review"
-            ref="reviewEditSectionRef"
+            v-if="detailReady && detail.status === 'pending' && detail.can_review"
             class="detail-section review-edit-section"
           >
             <div class="review-edit-head">
@@ -1554,7 +1900,7 @@ onBeforeUnmount(() => {
                       ref="iconInputRef"
                       class="review-edit-file"
                       type="file"
-                      accept="image/png,image/jpeg,image/webp,image/x-icon"
+                      accept="image/png,image/jpeg,image/webp"
                       @change="onIconFileChange"
                     />
                   </div>
@@ -1604,7 +1950,7 @@ onBeforeUnmount(() => {
             </Transition>
           </section>
 
-          <p v-if="hasEdits && detail.status === 'pending'" class="inline-hint review-edit-hint">
+          <p v-if="hasEdits && detailReady && detail.status === 'pending'" class="inline-hint review-edit-hint">
             通过时会应用 {{ editDirtyLabels.length }} 处修改：{{ editDirtyLabels.join('、') }}。
           </p>
 
@@ -1615,12 +1961,29 @@ onBeforeUnmount(() => {
               type="textarea"
               :autosize="{ minRows: 2, maxRows: 4 }"
               :maxlength="300"
-              placeholder="拒绝或下架时必填，会展示给提交者；通过时可留空"
+              :disabled="!detailReady || acting"
+              :placeholder="notePlaceholder"
+              aria-label="审核备注"
             />
           </section>
 
+          <div v-if="reviewBlock" class="review-block" role="alert">
+            <p class="review-block-text">{{ reviewBlock.message }}</p>
+            <AppButton
+              v-if="reviewBlock.action === 'fill-reject-note'"
+              variant="outline"
+              size="sm"
+              @click="fillVersionBumpRejectNote"
+            >
+              填入拒绝备注
+            </AppButton>
+          </div>
+
           <div class="detail-actions">
-            <p v-if="!detail.can_review" class="inline-hint">
+            <p v-if="!detailReady && detail.can_review" class="inline-hint">
+              {{ detailLoading ? '正在读取详情，完成前不能编辑或审核。' : '详情读取失败，请重试后再审核。' }}
+            </p>
+            <p v-else-if="!detail.can_review" class="inline-hint">
               不能审核自己提交的插件，请让其他审核员处理。
             </p>
             <template v-else>
@@ -1664,24 +2027,24 @@ onBeforeUnmount(() => {
               >
                 重新打开待审核
               </AppButton>
-              <!-- withdrawn / superseded 是终态，不提供审核动作；下载、封禁、删除仍在「更多」里 -->
-              <NDropdown
-                trigger="click"
-                placement="top-end"
-                :options="detailMoreOptions"
-                @select="onMoreSelect"
-              >
-                <AppButton
-                  variant="outline"
-                  size="sm"
-                  :icon="ChevronDown24Regular"
-                  :loading="acting"
-                  class="detail-more"
-                >
-                  更多
-                </AppButton>
-              </NDropdown>
             </template>
+            <!-- 自审/终态没有审核动作，但下载、封禁、删除仍在「更多」里 -->
+            <NDropdown
+              trigger="click"
+              placement="top-end"
+              :options="detailMoreOptions"
+              @select="onMoreSelect"
+            >
+              <AppButton
+                variant="outline"
+                size="sm"
+                :icon="ChevronDown24Regular"
+                :loading="acting"
+                class="detail-more"
+              >
+                更多
+              </AppButton>
+            </NDropdown>
           </div>
         </div>
       </NDrawerContent>
@@ -1775,6 +2138,11 @@ onBeforeUnmount(() => {
   pointer-events: none;
 }
 
+.plugin-filter-control:focus-within .plugin-filter-button {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
 .tool-btn--on {
   border-color: var(--border-strong);
   background: var(--accent);
@@ -1818,6 +2186,11 @@ onBeforeUnmount(() => {
 
 .tab-btn:hover {
   color: var(--foreground);
+}
+
+.tab-btn:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 
 .tab-btn--on {
@@ -2096,6 +2469,39 @@ onBeforeUnmount(() => {
   gap: 12px;
 }
 
+.detail-state {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 0.8rem;
+  line-height: 1.6;
+}
+
+.detail-state--error {
+  border-color: color-mix(in srgb, var(--destructive) 30%, transparent);
+  background: color-mix(in srgb, var(--destructive) 10%, transparent);
+  color: var(--destructive);
+}
+
+.detail-state-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.detail-state-copy strong {
+  font-size: 0.82rem;
+}
+
 .detail-icon {
   width: 44px;
   height: 44px;
@@ -2262,6 +2668,27 @@ onBeforeUnmount(() => {
   margin: 0;
 }
 
+.review-block {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
+}
+
+.review-block-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--warning);
+  font-size: 0.8rem;
+  line-height: 1.6;
+}
+
 .review-edit-reveal-enter-active,
 .review-edit-reveal-leave-active {
   transition: opacity 0.16s ease, transform 0.16s ease;
@@ -2328,6 +2755,20 @@ html[data-motion='reduced'] .review-edit-reveal-leave-active {
   font-size: 0.72rem;
   color: var(--subtle-foreground);
   transition: color 0.4s ease;
+}
+
+.analysis-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.analysis-error .inline-hint {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
 }
 
 .analysis-warn {

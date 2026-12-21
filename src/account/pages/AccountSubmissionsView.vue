@@ -1,6 +1,6 @@
 <script setup>
-import { computed, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { NavigationFailureType, useRoute, useRouter } from 'vue-router'
 import { NDropdown, NIcon, NInput, NPagination, NSelect, NTooltip, useMessage } from 'naive-ui'
 import {
   ArrowClockwise24Regular,
@@ -97,6 +97,7 @@ function emptySummary() {
 const items = ref([])
 const loading = ref(false)
 const error = ref('')
+const focusError = ref('')
 const status = ref('')
 const query = ref('')
 const category = ref('')
@@ -112,6 +113,8 @@ const showResubmitGuide = ref(false)
 const resubmitTarget = ref(null)
 let requestSeq = 0
 let searchTimer = null
+let focusHandled = ''
+let focusSeq = 0
 
 const counts = computed(() => summary.value.counts || {})
 const pendingCount = computed(() => Number(counts.value.pending) || 0)
@@ -215,11 +218,15 @@ const detailCallout = computed(() => {
   }
 })
 
-async function load({ resetPage = false } = {}) {
+async function load({ resetPage = false, clear = false } = {}) {
   if (resetPage) page.value = 1
   const seq = ++requestSeq
   loading.value = true
   error.value = ''
+  if (clear) {
+    items.value = []
+    total.value = 0
+  }
   try {
     const params = new URLSearchParams({
       page: String(page.value),
@@ -252,28 +259,37 @@ async function load({ resetPage = false } = {}) {
 
 function changeStatus(value) {
   status.value = value
-  load({ resetPage: true })
+  load({ resetPage: true, clear: true })
 }
 
 function changePage(value) {
   page.value = value
-  load()
+  load({ clear: true })
 }
 
 function onSearchInput() {
   clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => load({ resetPage: true }), 300)
+  requestSeq += 1
+  page.value = 1
+  items.value = []
+  total.value = 0
+  error.value = ''
+  loading.value = true
+  searchTimer = setTimeout(() => {
+    searchTimer = null
+    load()
+  }, 300)
 }
 
 function onCategoryChange() {
-  load({ resetPage: true })
+  load({ resetPage: true, clear: true })
 }
 
 function clearFilters() {
   status.value = ''
   query.value = ''
   category.value = ''
-  load({ resetPage: true })
+  load({ resetPage: true, clear: true })
 }
 
 async function withdraw(item) {
@@ -292,7 +308,7 @@ async function withdraw(item) {
       detailItem.value = null
     }
     if (items.value.length === 1 && page.value > 1) page.value -= 1
-    await load()
+    await load({ clear: true })
   } catch (thrown) {
     message.error(thrown?.message || '撤回失败，请稍后重试')
   }
@@ -314,7 +330,7 @@ async function remove(item) {
       detailItem.value = null
     }
     if (items.value.length === 1 && page.value > 1) page.value -= 1
-    await load()
+    await load({ clear: true })
   } catch (thrown) {
     message.error(thrown?.message || '删除失败，请稍后重试')
   }
@@ -324,9 +340,12 @@ function installedPluginFor(item) {
   const exact = pluginList.value.find(plugin => (
     plugin.marketKey === item.plugin_key || pluginIdentity(plugin) === item.plugin_key
   ))
-  if (exact) return exact
-  const matches = pluginList.value.filter(plugin => plugin.id === item.plugin_id)
-  return matches.length === 1 ? matches[0] : null
+  // 作者本地副本与市场安装版本同 id 时，修改后重新提审要落到本地副本；
+  // 市场安装的是别人审核上架的内容，再提交会被拦截
+  if (exact && !isMarketInstalledPlugin(exact)) return exact
+  const local = pluginList.value.find(plugin => !plugin.marketKey && plugin.id === item.plugin_id)
+  if (local) return local
+  return exact || null
 }
 
 async function resubmit(item) {
@@ -336,8 +355,15 @@ async function resubmit(item) {
     detailItem.value = null
   }
   if (installed && !isMarketInstalledPlugin(installed)) {
-    await openPluginSubmit(installed)
-    router.push('/c/raw-json')
+    try {
+      // 先让编辑器挂载再打开提交弹窗，弹窗挂载时才能读到预填目标
+      const failure = await router.push('/c/raw-json')
+      if (failure) return
+      await nextTick()
+      await openPluginSubmit(installed)
+    } catch (thrown) {
+      message.error(thrown?.message || '无法打开提交窗口，请稍后重试')
+    }
     return
   }
   resubmitTarget.value = item
@@ -395,22 +421,32 @@ function shortSha(value) {
  * 站内信深链：按提交 id 直接打开详情，不依赖列表分页。
  * 打开后保留 query：页面视图按 fullPath 重建，主动清 query 会把刚打开的抽屉一起重建掉。
  */
-let focusHandled = ''
 async function openFocusedSubmission() {
   const rawFocus = Array.isArray(route.query.focus) ? route.query.focus[0] : route.query.focus
   const focus = Number(rawFocus)
-  if (!focus || focusHandled === String(focus)) return
-  focusHandled = String(focus)
+  if (!Number.isInteger(focus) || focus <= 0) {
+    focusSeq += 1
+    focusError.value = ''
+    return
+  }
+  const key = route.fullPath
+  if (focusHandled === key) return
+  const seq = ++focusSeq
+  focusError.value = ''
   try {
     const item = await accountFetch(`/api/v1/account/plugin-submissions/${focus}`)
+    if (seq !== focusSeq) return
+    focusHandled = key
     if (item?.status && status.value !== item.status) {
       status.value = item.status
-      page.value = 1
-      await load()
+      await load({ resetPage: true, clear: true })
+      if (seq !== focusSeq) return
     }
     openDetail(item, { enrich: false })
-  } catch {
-    // 提交已被删除或不属于当前账号时，保持普通列表即可
+  } catch (thrown) {
+    if (seq !== focusSeq) return
+    // 失败不置 focusHandled：保留可重试入口，避免同一次失败把深链永久吞掉
+    focusError.value = thrown?.message || '读取该条提交失败，请稍后重试'
   }
 }
 
@@ -455,10 +491,12 @@ function onRowMenuSelect(item, key) {
 }
 
 function formatWait(seconds) {
-  const days = Math.floor(seconds / 86400)
+  const value = Math.max(0, Math.floor(Number(seconds) || 0))
+  const days = Math.floor(value / 86400)
   if (days >= 1) return `${days} 天`
-  const hours = Math.max(1, Math.floor(seconds / 3600))
-  return `${hours} 小时`
+  const hours = Math.floor(value / 3600)
+  if (hours >= 1) return `${hours} 小时`
+  return `${Math.max(1, Math.floor(value / 60))} 分钟`
 }
 
 function formatCount(value) {
@@ -526,10 +564,21 @@ onMounted(async () => {
   await load()
   await openFocusedSubmission()
 })
-watch(() => route.query.focus, () => {
+watch(() => route.fullPath, () => {
   openFocusedSubmission()
 })
-onBeforeUnmount(() => clearTimeout(searchTimer))
+// 点同一条通知时路径不变，路由会以 duplicated 结束且不触发 fullPath 变化；这里让深链可再次打开
+const removeAfterEach = router.afterEach((to, _from, failure) => {
+  if (failure?.type !== NavigationFailureType.duplicated) return
+  if (to.name !== 'account-submissions' || !to.query.focus) return
+  focusHandled = ''
+  openFocusedSubmission()
+})
+onBeforeUnmount(() => {
+  clearTimeout(searchTimer)
+  focusSeq += 1
+  removeAfterEach()
+})
 </script>
 
 <template>
@@ -623,6 +672,10 @@ onBeforeUnmount(() => clearTimeout(searchTimer))
       </div>
 
       <p v-if="error" class="submissions-error" role="alert">{{ error }}</p>
+      <div v-if="focusError" class="submissions-error submissions-error--action" role="alert">
+        <span>{{ focusError }}</span>
+        <AppButton variant="outline" size="sm" @click="openFocusedSubmission()">重试</AppButton>
+      </div>
 
       <div v-if="loading && !items.length" class="table-skeleton" aria-hidden="true">
         <div v-for="n in 5" :key="n" class="skeleton-row">
@@ -636,7 +689,7 @@ onBeforeUnmount(() => clearTimeout(searchTimer))
         </div>
       </div>
 
-      <div v-else-if="!items.length" class="empty-state">
+      <div v-else-if="!items.length && !error" class="empty-state">
         <span class="empty-icon">
           <NIcon :component="DocumentText24Regular" :size="22" />
         </span>
@@ -657,7 +710,7 @@ onBeforeUnmount(() => clearTimeout(searchTimer))
         </div>
       </div>
 
-      <div v-else class="table-shell">
+      <div v-else-if="items.length" class="table-shell">
         <table class="submissions-table">
           <thead>
             <tr>
@@ -1025,6 +1078,11 @@ onBeforeUnmount(() => clearTimeout(searchTimer))
 
 .tab-btn:hover { color: var(--foreground); }
 
+.tab-btn:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
 .tab-btn--on {
   background: var(--card);
   color: var(--foreground);
@@ -1055,6 +1113,14 @@ onBeforeUnmount(() => clearTimeout(searchTimer))
   border-bottom: 1px solid var(--border);
   color: var(--destructive);
   font-size: 0.8rem;
+}
+
+.submissions-error--action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 .table-shell { overflow-x: auto; }
