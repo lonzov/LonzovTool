@@ -622,7 +622,7 @@ onUnmounted(() => {
   margin-block: var(--typeset-flow, 1.25em) 0;
   padding: 0.875em 1em;
   border: 1px solid color-mix(in srgb, var(--callout-color) 30%, var(--border));
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--callout-color) 8%, var(--background));
   transition: background-color 0.4s ease, border-color 0.4s ease;
 }
