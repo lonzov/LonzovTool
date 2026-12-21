@@ -53,7 +53,7 @@ const LICENSE_VALUES = new Set(PLUGIN_LICENSES.map(item => item.value))
 
 const ID_RE = /^[a-z0-9][a-z0-9._-]{1,63}$/i
 const VERSION_RE = /^\d{1,4}(\.\d{1,4}){0,3}$/
-const FIELD_KEY_RE = /^[A-Za-z_][\w.-]{0,31}$/
+const FIELD_KEY_RE = /^[A-Za-z_][A-Za-z0-9_.-]{0,31}$/
 const FIELD_TYPES = new Set(['text', 'textarea', 'number', 'color', 'select', 'switch', 'checkbox'])
 const CHECKBOX_STYLES = new Set(['check', 'circle', 'rounded'])
 const MAX_FIELDS = 50
@@ -68,6 +68,8 @@ const MAX_OPTION_LABEL_LENGTH = 80
 const MAX_ERROR_CHARS = 300
 /** 这些键会碰到对象原型，不能作为参数键 */
 const RESERVED_FIELD_KEYS = new Set(['__proto__', 'prototype', 'constructor'])
+/** 与后端 RESERVED_IDS 一致：这些本地 id 会与 /plugins/<id> 下的固定路由段冲突 */
+const RESERVED_IDS = new Set(['submissions', 'changelog', 'download', 'download-challenge'])
 const SELECTOR_PREFIX = '@'
 
 /** 三段式比较；缺失段按 0 处理，非数字段直接按 0，避免脏版本号抛错 */
@@ -82,60 +84,111 @@ export function compareVersions(a, b) {
   return 0
 }
 
+const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key)
+
+function isPlainRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function isFiniteNumber(value) {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+function isJsonScalar(value) {
+  return value === null
+    || typeof value === 'string'
+    || typeof value === 'boolean'
+    || isFiniteNumber(value)
+}
+
+function normalizeOptionLabel(rawLabel) {
+  return rawLabel === null || rawLabel === undefined ? '' : String(rawLabel).trim()
+}
+
+function normalizeNumberField(field, key, normalized) {
+  for (const bound of ['min', 'max']) {
+    if (field[bound] === undefined || field[bound] === null) continue
+    if (!isFiniteNumber(field[bound])) {
+      throw new Error(`参数 ${key} 的 ${bound} 必须是有限数字`)
+    }
+    normalized[bound] = field[bound]
+  }
+}
+
+function normalizeSelectField(field, key, normalized) {
+  const options = Array.isArray(field.options) ? field.options : []
+  if (!options.length) throw new Error(`参数 ${key} 是下拉框但没有 options`)
+  if (options.length > MAX_SELECT_OPTIONS) {
+    throw new Error(`参数 ${key} 的选项过多（上限 ${MAX_SELECT_OPTIONS} 个）`)
+  }
+  normalized.options = options.map(option => {
+    const isObject = isPlainRecord(option)
+    // 对象选项缺少 value 时按 null 处理；显式 undefined 仍是不合法的 value
+    const value = isObject ? (hasOwn(option, 'value') ? option.value : null) : option
+    if (!isJsonScalar(value)) {
+      throw new Error(`参数 ${key} 的选项 value 必须是字符串、数字、布尔或 null`)
+    }
+    const rawLabel = isObject
+      ? (hasOwn(option, 'label') && option.label !== undefined ? option.label : value)
+      : value
+    const label = normalizeOptionLabel(rawLabel)
+    if (label.length > MAX_OPTION_LABEL_LENGTH) {
+      throw new Error(`参数 ${key} 的选项 label 不能超过 ${MAX_OPTION_LABEL_LENGTH} 个字符`)
+    }
+    return { label, value }
+  })
+}
+
 function normalizeFields(raw) {
   if (raw == null) return []
   if (!Array.isArray(raw)) throw new Error('fields 必须是数组')
   if (raw.length > MAX_FIELDS) throw new Error(`参数数量过多（上限 ${MAX_FIELDS} 个）`)
   const seen = new Set()
   return raw.map((field, index) => {
-    const key = String(field?.key ?? '').trim()
+    if (!isPlainRecord(field)) throw new Error(`第 ${index + 1} 个参数定义不合法`)
+    const key = typeof field.key === 'string' ? field.key.trim() : ''
     if (!FIELD_KEY_RE.test(key)) {
       throw new Error(`第 ${index + 1} 个参数缺少合法的 key`)
     }
-    if (seen.has(key)) throw new Error(`参数 key 重复：${key}`)
     if (RESERVED_FIELD_KEYS.has(key)) throw new Error(`参数 key 不能使用保留字：${key}`)
+    if (seen.has(key)) throw new Error(`参数 key 重复：${key}`)
     seen.add(key)
-    if (field.type !== undefined && !FIELD_TYPES.has(field.type)) {
-      throw new Error(`参数 ${key} 的类型 ${field.type} 不受支持`)
+    const type = field.type === undefined ? 'text' : field.type
+    if (!FIELD_TYPES.has(type)) {
+      throw new Error(`参数 ${key} 的类型 ${String(type)} 不受支持`)
     }
-    const type = field.type ?? 'text'
-    const label = String(field.label ?? key)
+    let rawLabel = key
+    if (field.label !== undefined) {
+      if (typeof field.label !== 'string') {
+        throw new Error(`参数 ${key} 的 label 必须是字符串`)
+      }
+      rawLabel = field.label
+    }
+    const label = rawLabel.trim() || key
     if (label.length > MAX_FIELD_LABEL_LENGTH) {
       throw new Error(`参数 ${key} 的 label 不能超过 ${MAX_FIELD_LABEL_LENGTH} 个字符`)
     }
     const normalized = { key, type, label }
-    if (field.persist === true) normalized.persist = true
-    if (field.placeholder) {
-      const placeholder = String(field.placeholder)
+    if (field.persist !== undefined) {
+      if (typeof field.persist !== 'boolean') {
+        throw new Error(`参数 ${key} 的 persist 必须是布尔值`)
+      }
+      if (field.persist) normalized.persist = true
+    }
+    if (field.placeholder !== undefined && field.placeholder !== null && field.placeholder !== '') {
+      if (typeof field.placeholder !== 'string') {
+        throw new Error(`参数 ${key} 的 placeholder 必须是字符串`)
+      }
+      const placeholder = field.placeholder.trim()
       if (placeholder.length > MAX_FIELD_PLACEHOLDER_LENGTH) {
         throw new Error(`参数 ${key} 的 placeholder 不能超过 ${MAX_FIELD_PLACEHOLDER_LENGTH} 个字符`)
       }
-      normalized.placeholder = placeholder
+      if (placeholder) normalized.placeholder = placeholder
     }
     if (field.default !== undefined) normalized.default = field.default
-    if (type === 'select') {
-      const options = Array.isArray(field.options) ? field.options : []
-      if (!options.length) throw new Error(`参数 ${key} 是下拉框但没有 options`)
-      if (options.length > MAX_SELECT_OPTIONS) throw new Error(`参数 ${key} 的选项过多（上限 ${MAX_SELECT_OPTIONS} 个）`)
-      normalized.options = options.map(option => {
-        const label = option && typeof option === 'object'
-          ? String(option.label ?? option.value ?? '')
-          : String(option)
-        if (label.length > MAX_OPTION_LABEL_LENGTH) {
-          throw new Error(`参数 ${key} 的选项 label 不能超过 ${MAX_OPTION_LABEL_LENGTH} 个字符`)
-        }
-        return option && typeof option === 'object'
-          ? { label, value: option.value }
-          : { label, value: option }
-      })
-    }
-    if (type === 'checkbox') {
-      normalizeCheckboxField(field, key, normalized)
-    }
-    if (type === 'number') {
-      if (field.min !== undefined && Number.isFinite(Number(field.min))) normalized.min = Number(field.min)
-      if (field.max !== undefined && Number.isFinite(Number(field.max))) normalized.max = Number(field.max)
-    }
+    if (type === 'select') normalizeSelectField(field, key, normalized)
+    if (type === 'checkbox') normalizeCheckboxField(field, key, normalized)
+    if (type === 'number') normalizeNumberField(field, key, normalized)
     return normalized
   })
 }
@@ -167,7 +220,7 @@ function normalizeCheckboxField(field, key, normalized) {
   if (field.multiple !== undefined && typeof field.multiple !== 'boolean') {
     throw new Error(`参数 ${key} 的 multiple 必须是布尔值`)
   }
-  const multiple = field.multiple === undefined ? false : field.multiple
+  const multiple = field.multiple === true
   const options = Array.isArray(field.options) ? field.options : []
   if (!options.length) throw new Error(`参数 ${key} 是选择控件但没有 options`)
   if (options.length > MAX_SELECT_OPTIONS) {
@@ -175,7 +228,10 @@ function normalizeCheckboxField(field, key, normalized) {
   }
   const seenValues = new Set()
   normalized.options = options.map(option => {
-    const isObject = option !== null && typeof option === 'object' && !Array.isArray(option)
+    const isObject = isPlainRecord(option)
+    if (isObject && !hasOwn(option, 'value')) {
+      throw new Error(`参数 ${key} 的选项缺少 value`)
+    }
     const value = isObject ? option.value : option
     if (!isChoiceScalar(value)) {
       throw new Error(`参数 ${key} 的选项 value 只能是字符串、数字或布尔值`)
@@ -184,8 +240,10 @@ function normalizeCheckboxField(field, key, normalized) {
       throw new Error(`参数 ${key} 的选项 value 不能重复：${String(value)}`)
     }
     seenValues.add(value)
-    const labelSource = isObject ? (option.label ?? value) : option
-    const optionLabel = String(labelSource ?? '').trim()
+    const rawLabel = isObject
+      ? (hasOwn(option, 'label') && option.label !== undefined ? option.label : value)
+      : value
+    const optionLabel = normalizeOptionLabel(rawLabel)
     if (optionLabel.length > MAX_OPTION_LABEL_LENGTH) {
       throw new Error(`参数 ${key} 的选项 label 不能超过 ${MAX_OPTION_LABEL_LENGTH} 个字符`)
     }
@@ -253,7 +311,8 @@ function normalizeTags(raw) {
   const tags = []
   const seen = new Set()
   for (const value of raw) {
-    const tag = String(value ?? '').trim()
+    if (typeof value !== 'string') throw new Error('标签必须是字符串')
+    const tag = value.trim()
     if (!tag) continue
     if (tag.length > PLUGIN_TAG_MAX_LENGTH) {
       throw new Error(`标签不能超过 ${PLUGIN_TAG_MAX_LENGTH} 个字符`)
@@ -267,6 +326,14 @@ function normalizeTags(raw) {
   return tags
 }
 
+function normalizeManifestText(value, label, maxLength) {
+  if (value === undefined || value === null) return ''
+  if (typeof value !== 'string') throw new Error(`${label}必须是字符串`)
+  const text = value.trim()
+  if (text.length > maxLength) throw new Error(`${label}不能超过 ${maxLength} 个字符`)
+  return text
+}
+
 /**
  * 校验并收口插件清单。只保留宿主认识的能力，不把未知字段带进存储。
  * @param {object} raw
@@ -278,34 +345,39 @@ export function normalizeManifest(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error('插件清单缺失或不是对象')
   }
-  const id = String(raw.id ?? '').trim()
+  const id = typeof raw.id === 'string' ? raw.id.trim() : ''
   if (!ID_RE.test(id)) throw new Error('插件 id 不合法（字母、数字、点、下划线、短横线）')
-  const name = String(raw.name ?? '').trim()
-  if (!name) throw new Error('插件缺少名称')
-  if (name.length > MAX_NAME_LENGTH) throw new Error(`插件名称不能超过 ${MAX_NAME_LENGTH} 个字符`)
-  const version = String(raw.version ?? '').trim()
+  if (RESERVED_IDS.has(id)) throw new Error(`插件 id 不能使用保留字：${id}`)
+  const version = typeof raw.version === 'string' ? raw.version.trim() : ''
   if (!VERSION_RE.test(version)) throw new Error('插件版本号不合法（例如 1.0.0）')
-  const apiVersion = Number(raw.apiVersion ?? PLUGIN_API_VERSION)
-  if (apiVersion !== PLUGIN_API_VERSION) {
-    throw new Error(`插件要求 apiVersion ${raw.apiVersion ?? '?'}，当前仅支持 ${PLUGIN_API_VERSION}`)
+  let apiVersion = PLUGIN_API_VERSION
+  if (raw.apiVersion !== undefined) {
+    if (typeof raw.apiVersion !== 'number' || raw.apiVersion !== PLUGIN_API_VERSION) {
+      throw new Error(`插件要求 apiVersion ${String(raw.apiVersion)}，当前仅支持 ${PLUGIN_API_VERSION}`)
+    }
+    apiVersion = raw.apiVersion
   }
+  const name = normalizeManifestText(raw.name, '插件名称', MAX_NAME_LENGTH)
+  if (!name) throw new Error('插件缺少名称')
+  const author = normalizeManifestText(raw.author, '作者名', MAX_AUTHOR_LENGTH)
+  const description = normalizeManifestText(raw.description, '插件简介', MAX_DESCRIPTION_LENGTH)
+  const category = normalizeManifestText(raw.category, '插件分类', MAX_CATEGORY_LENGTH)
   let license = ''
   if (raw.license !== undefined && raw.license !== null && raw.license !== '') {
-    license = String(raw.license)
-    if (!LICENSE_VALUES.has(license)) throw new Error('license 不是支持的开源声明档位')
+    if (typeof raw.license !== 'string') throw new Error('license 必须是字符串')
+    license = raw.license.trim()
+    if (license && !LICENSE_VALUES.has(license)) throw new Error('license 不是支持的开源声明档位')
   }
-  const author = String(raw.author ?? '').trim()
-  if (author.length > MAX_AUTHOR_LENGTH) {
-    throw new Error(`作者名不能超过 ${MAX_AUTHOR_LENGTH} 个字符`)
+  const tags = normalizeTags(raw.tags)
+  const fields = normalizeFields(raw.fields)
+  let textInput
+  if (raw.textInput !== undefined && raw.textInput !== null) {
+    if (typeof raw.textInput !== 'boolean') throw new Error('textInput 必须是布尔值')
+    textInput = raw.textInput
   }
-  const description = String(raw.description ?? '').trim()
-  if (description.length > MAX_DESCRIPTION_LENGTH) {
-    throw new Error(`插件简介不能超过 ${MAX_DESCRIPTION_LENGTH} 个字符`)
-  }
-  const category = String(raw.category ?? '').trim()
-  if (category.length > MAX_CATEGORY_LENGTH) {
-    throw new Error(`插件分类不能超过 ${MAX_CATEGORY_LENGTH} 个字符`)
-  }
+  const entry = normalizeArchivePath(raw.entry, 'entry')
+  if (entry === 'manifest.json') throw new Error('entry 不能指向 manifest.json')
+  const changelog = normalizeManifestChangelog(raw.changelog)
   const manifest = {
     id,
     name,
@@ -314,14 +386,12 @@ export function normalizeManifest(raw) {
     author,
     description,
     category,
-    tags: normalizeTags(raw.tags),
-    fields: normalizeFields(raw.fields),
+    tags,
+    fields,
   }
-  if (raw.textInput === false) manifest.textInput = false
-  if (raw.entry) manifest.entry = normalizeArchivePath(raw.entry, 'entry')
-  if (manifest.entry === 'manifest.json') throw new Error('entry 不能指向 manifest.json')
+  if (textInput === false) manifest.textInput = false
+  if (entry) manifest.entry = entry
   if (license) manifest.license = license
-  const changelog = normalizeManifestChangelog(raw.changelog)
   if (changelog) manifest.changelog = changelog
   return manifest
 }
