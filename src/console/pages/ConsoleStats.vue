@@ -49,6 +49,7 @@ const dauEl = ref(null)
 const contentEl = ref(null)
 
 let charts = []
+let compactCharts = false
 
 const lastDau = computed(() => {
   const series = data.value?.members?.active?.dau || []
@@ -81,10 +82,11 @@ function colors() {
   }
 }
 
-function baseOption(palette, dates) {
+function baseOption(palette, dates, compact) {
   return {
     animationDuration: 320,
-    grid: { left: 8, right: 12, top: 32, bottom: 8, containLabel: true },
+    // 窄屏更少的刻度更容易落在右边界附近，末位日期标签会被画布裁掉，右侧多留半个标签宽的余量
+    grid: { left: 8, right: compact ? 36 : 12, top: 32, bottom: 8, containLabel: true },
     tooltip: { trigger: 'axis' },
     legend: {
       top: 0,
@@ -111,11 +113,11 @@ function baseOption(palette, dates) {
   }
 }
 
-function renderLine(el, dates, series, palette) {
+function renderLine(el, dates, series, palette, compact) {
   const chart = echarts.init(el)
   charts.push(chart)
   chart.setOption({
-    ...baseOption(palette, dates),
+    ...baseOption(palette, dates, compact),
     color: series.map((item) => item.color),
     series: series.map((item) => ({
       name: item.name,
@@ -131,6 +133,8 @@ function renderLine(el, dates, series, palette) {
 
 function renderCharts() {
   const current = data.value
+  const compact = window.innerWidth <= 640
+  compactCharts = compact
   charts.forEach((chart) => chart.dispose())
   charts = []
   if (!current) return
@@ -147,6 +151,7 @@ function renderCharts() {
         { name: '激活', data: members.series.map((item) => item.verified), color: palette.success },
       ],
       palette,
+      compact,
     )
   }
   if (members && dauEl.value) {
@@ -162,6 +167,7 @@ function renderCharts() {
         },
       ],
       palette,
+      compact,
     )
   }
   if (members && tierEl.value) {
@@ -207,6 +213,7 @@ function renderCharts() {
         color: paletteList[index % paletteList.length],
       })),
       palette,
+      compact,
     )
   }
 }
@@ -227,6 +234,11 @@ async function load() {
 }
 
 function onResize() {
+  // 跨过移动端断点后图表网格余量不同，重建一次以套用新的右侧留白
+  if ((window.innerWidth <= 640) !== compactCharts) {
+    renderCharts()
+    return
+  }
   charts.forEach((chart) => chart.resize())
 }
 
@@ -528,6 +540,81 @@ onBeforeUnmount(() => {
 @media (max-width: 770px) {
   .stats-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* 移动端：指标卡压成两列、收紧卡片留白与图表高度，让首屏能同时容纳指标与趋势图 */
+@media (max-width: 640px) {
+  .console-stats {
+    gap: 12px;
+  }
+
+  .stats-toolbar {
+    gap: 8px;
+  }
+
+  .stats-section {
+    gap: 10px;
+  }
+
+  .stats-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .stats-metric {
+    min-height: 86px;
+    gap: 2px;
+    padding: 10px 12px;
+  }
+
+  /* 指标卡为奇数张时（如内容审核的三张）末卡占满整行，避免右侧留出半格空洞 */
+  .stats-metrics > .stats-metric:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+
+  .stats-metric-label {
+    font-weight: 500;
+    line-height: 1.5;
+  }
+
+  .stats-metric-value {
+    font-size: 1.3rem;
+    line-height: 1.2;
+  }
+
+  .stats-metric-hint {
+    line-height: 1.45;
+  }
+
+  .stats-panel {
+    padding: 10px 12px;
+  }
+
+  .stats-chart--line {
+    height: 190px;
+  }
+
+  .stats-chart--bar {
+    height: 150px;
+  }
+
+  .stats-grid {
+    gap: 10px;
+  }
+
+  .stats-table {
+    margin-top: 6px;
+  }
+
+  .stats-row {
+    grid-template-columns: minmax(0, 1fr) 64px 64px;
+    padding: 6px 0;
+  }
+
+  .stats-note,
+  .stats-empty {
+    margin-top: 6px;
   }
 }
 </style>
