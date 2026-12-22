@@ -156,8 +156,8 @@ const TOOL_META_MAP = {
   },
   'raw-json': {
     title: 'T显可视化编辑器 - 小舟工具箱',
-    description: 'Minecraft 基岩版 T显 rawJSON 可视化编辑器，0代码轻松实现复杂嵌套文本结构。支持实时预览、导入导出 rawJSON，适用于标题、动作栏、Boss 栏等场景。',
-    keywords: 'Minecraft,T显编辑器,T显模板,rawjson编辑器,可视化编辑器,rawtext,基岩版指令,MC工具,雪球菜单,小舟工具箱',
+    description: 'Minecraft 基岩版 T显 rawJSON 可视化编辑器，0代码轻松实现复杂嵌套文本结构。支持实时预览、导入导出 rawJSON，以及插件市场、本地插件导入与沙箱运行，适用于标题、动作栏、Boss 栏等场景。',
+    keywords: 'Minecraft,T显编辑器,T显模板,rawjson编辑器,可视化编辑器,rawtext,基岩版指令,MC工具,雪球菜单,插件市场,插件,小舟工具箱',
   },
   selector: {
     title: '选择器参数编辑器 - 小舟工具箱',
