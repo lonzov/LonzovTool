@@ -122,7 +122,11 @@ export async function prepareImage(file, bounds, label = '图片') {
   return { file: prepared, error: '' }
 }
 
-/** 图标：256×128 内的 WebP */
+/**
+ * 站点投稿图标：256×128 内的 WebP（也可保留 ico）。
+ * 插件市场图标是另一套约束（128×128、解码后 ≤64 KB、只收 png/jpeg/webp），
+ * 由控制台/提交弹窗用 prepareImage 单独传 bounds，不要改这里去迁就插件。
+ */
 export async function prepareIcon(file) {
   return prepareImage(file, LOGO_BOUNDS, '图标')
 }
