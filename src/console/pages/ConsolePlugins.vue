@@ -1,5 +1,5 @@
 <script setup>
-import { computed, h, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { NCascader, NCollapseTransition, NCode, NDropdown, NDynamicTags, NDrawer, NDrawerContent, NIcon, NInput, NPagination, NProgress, NSelect, NSkeleton, NTooltip, useMessage } from 'naive-ui'
 import {
@@ -16,12 +16,13 @@ import { avatarDataUri } from '../../account/avatar.js'
 import { confirmDialog } from '../../composables/useConfirm.js'
 import { useIsMobile } from '../../composables/useIsMobile.js'
 import { useMobileSheet } from '../../composables/useMobileSheet.js'
+import { reduceMotion } from '../../composables/useMotion.js'
 import { consoleFetch } from '../consoleRequest.js'
 import { usePermissions } from '../usePermissions.js'
 import { useSensitiveTrust } from '../useSensitiveTrust.js'
 import { prepareImage } from '../../utils/iconUpload.js'
 import { buildPluginZip, downloadBlob } from '../../utils/pluginZip.js'
-import { PLUGIN_LICENSES, PLUGIN_LICENSE_MAP } from '../../utils/pluginRuntime.js'
+import { normalizeManifest, PLUGIN_LICENSES, PLUGIN_LICENSE_MAP } from '../../utils/pluginRuntime.js'
 import { clearReviewDraft, loadReviewDraft, saveReviewDraft } from '../pluginReviewDraft.js'
 
 const message = useMessage()
@@ -57,6 +58,21 @@ const STATUS_LABEL = {
 }
 
 const PAGE_SIZE = 12
+// 审核编辑预检与后端同一组上限：标签数量/单标签长度、文本字段长度、图标/日志/清单/源码体积
+const EDIT_LIMITS = {
+  name: 80,
+  summary: 200,
+  description: 4000,
+  category: 40,
+  tags: 6,
+  tagLength: 7,
+  iconDataUrl: 120000,
+  iconBytes: 64 * 1024,
+  changelogBytes: 5 * 1024,
+  manifestBytes: 64 * 1024,
+  sourceBytes: 2 * 1024 * 1024,
+}
+const EDIT_FIELD_ORDER = ['name', 'category', 'summary', 'description', 'tags', 'icon', 'changelog', 'manifest', 'source']
 /** 审核草稿按控制台账号隔离；取不到 uid 时插件审核草稿不落盘（见 pluginReviewDraft.js） */
 const draftUid = computed(() => Number(consoleAccount.value?.uid) || 0)
 
@@ -74,6 +90,11 @@ const categories = ref([])
 const tags = ref([])
 let searchTimer = null
 let requestVersion = 0
+
+// ===== 状态分类栏：单行横向滚动 =====
+const tabScroller = ref(null)
+const tabScroll = ref({ left: false, right: false })
+let tabResizeObserver = null
 
 const hasActiveFilter = computed(() => Boolean(category.value || tag.value))
 const filterValue = computed(() => {
@@ -117,6 +138,7 @@ const detail = ref(null)
 const detailLoading = ref(false)
 const detailError = ref('')
 const note = ref('')
+const noteInputRef = ref(null)
 const acting = ref(false)
 const reviewBlock = ref(null)
 const detailReady = computed(() => (
@@ -145,9 +167,11 @@ const EDIT_FIELD_LABELS = {
 
 const editOpen = ref(false)
 const editForm = ref(createEditForm(null))
+const editErrors = ref({})
 const editRestored = ref(false)
 const iconBusy = ref(false)
 const iconInputRef = ref(null)
+const editFieldEls = new Map()
 let draftTimer = null
 // 打开详情时先重置表单再异步读草稿，期间不能让 watch 把草稿当成「已还原为原始值」清掉
 let draftWatchPaused = false
@@ -254,14 +278,19 @@ const analysisConfigured = ref(false)
 const analysisLoading = ref(false)
 const analysisRunning = ref(false)
 const analysisStalled = ref(false)
+const analysisRetrying = ref(false)
 const analysisLoadFailed = ref(false)
 const analysisError = ref('')
 const analysisExpanded = ref(false)
 const analysisEditsStale = ref(false)
 const analysisContextSha = ref('')
+const ANALYSIS_POLL_INTERVAL_MS = 2000
+// 轮询偶发失败（网络抖动/网关超时）先自动补两次，仍失败才交给「继续查询」手动重试
+const ANALYSIS_POLL_RETRY_DELAYS = [3000, 6000]
 let analysisPollTimer = null
 let analysisSeq = 0
 let analysisForceRun = false
+let analysisPollRetries = 0
 
 const QUESTION_LABELS = {
   risk_level: '整体风险',
@@ -565,6 +594,67 @@ function setFilter(value) {
   resetToFirstPage()
 }
 
+function updateTabScroll() {
+  const el = tabScroller.value
+  if (!el) return
+  const max = el.scrollWidth - el.clientWidth
+  tabScroll.value = {
+    left: el.scrollLeft > 1,
+    right: max > 1 && el.scrollLeft < max - 1,
+  }
+}
+
+/** 当前状态标签滚入视野：只在被裁掉时滚动，完整可见时只刷新边缘渐隐 */
+function revealActiveTab() {
+  const el = tabScroller.value
+  if (!el) return
+  const active = el.querySelector('.tab-btn--on')
+  if (!active) return
+  const elRect = el.getBoundingClientRect()
+  const activeRect = active.getBoundingClientRect()
+  const left = activeRect.left - elRect.left + el.scrollLeft
+  const right = left + activeRect.width
+  const viewLeft = el.scrollLeft
+  const viewRight = viewLeft + el.clientWidth
+  if (left < viewLeft || right > viewRight) {
+    const pad = 12
+    const max = Math.max(0, el.scrollWidth - el.clientWidth)
+    const target = left < viewLeft
+      ? Math.max(0, Math.min(left - pad, max))
+      : Math.min(right - el.clientWidth + pad, max)
+    el.scrollTo({ left: target, behavior: reduceMotion.value ? 'auto' : 'smooth' })
+  }
+  updateTabScroll()
+}
+
+function syncTabBar() {
+  updateTabScroll()
+  revealActiveTab()
+}
+
+function focusTabAt(index) {
+  nextTick(() => {
+    tabScroller.value?.querySelectorAll('.tab-btn')[index]?.focus()
+    revealActiveTab()
+  })
+}
+
+function onTabKeydown(event, index) {
+  const count = FILTERS.length
+  let next = -1
+  if (event.key === 'ArrowRight') next = (index + 1) % count
+  else if (event.key === 'ArrowLeft') next = (index - 1 + count) % count
+  else if (event.key === 'Home') next = 0
+  else if (event.key === 'End') next = count - 1
+  if (next < 0) return
+  event.preventDefault()
+  if (next === index) return
+  setFilter(FILTERS[next].value)
+  focusTabAt(next)
+}
+
+watch(filter, () => nextTick(syncTabBar))
+
 function onFilterSelect(value) {
   const values = Array.isArray(value) ? value.map(String) : []
   const categoryAll = values.includes('category:__all__')
@@ -638,6 +728,8 @@ function onDrawerShow(show) {
 function resetAnalysisState() {
   analysisSeq += 1
   stopAnalysisPoll()
+  analysisPollRetries = 0
+  analysisRetrying.value = false
   analysis.value = null
   analysisJob.value = null
   analysisRunning.value = false
@@ -659,6 +751,7 @@ function beginOpen(item) {
   editOpen.value = false
   editRestored.value = false
   reviewBlock.value = null
+  editErrors.value = {}
   note.value = ''
   resetEditForm(item)
   resetAnalysisState()
@@ -776,48 +869,213 @@ function buildEditsPayload() {
   return edits
 }
 
+function utf8Bytes(text) {
+  return new TextEncoder().encode(String(text ?? '')).length
+}
+
+/** 与后端多行文本清洗对齐：统一换行并去掉控制字符，长度/体积判断才一致 */
+function sanitizeMultiline(text) {
+  return String(text ?? '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
+}
+
+function shortTagText(text) {
+  const chars = Array.from(String(text))
+  return chars.length > 12 ? `${chars.slice(0, 11).join('')}…` : String(text)
+}
+
+/** 标签规则与后端一致：去空白、忽略空项、去重后最多 6 个；单标签按 UTF-16 码元 ≤7 */
+function tagListError(rawTags, prefix = '') {
+  if (rawTags == null) return ''
+  if (!Array.isArray(rawTags)) return `${prefix}标签必须是数组`
+  const seen = new Set()
+  let count = 0
+  for (const raw of rawTags) {
+    if (typeof raw !== 'string') return `${prefix}标签必须是字符串`
+    const tag = raw.trim()
+    if (!tag) continue
+    if (tag.length > EDIT_LIMITS.tagLength) {
+      return `${prefix}标签「${shortTagText(tag)}」超过 ${EDIT_LIMITS.tagLength} 个字符`
+    }
+    if (!seen.has(tag)) {
+      seen.add(tag)
+      count += 1
+    }
+    if (count > EDIT_LIMITS.tags) {
+      return `${prefix}标签最多 ${EDIT_LIMITS.tags} 个（当前 ${count} 个）`
+    }
+  }
+  return ''
+}
+
+function iconCheckError(icon) {
+  const value = String(icon || '').trim()
+  if (!value) return ''
+  if (value.length > EDIT_LIMITS.iconDataUrl) return '图标过大'
+  const match = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(value)
+  if (!match) return '图标必须是 PNG / JPEG / WEBP 的 data URL'
+  let rawBytes
+  let head
+  try {
+    rawBytes = atob(match[2]).length
+    head = atob(match[2].slice(0, 24))
+  } catch {
+    return '图标 base64 无法解码'
+  }
+  if (rawBytes > EDIT_LIMITS.iconBytes) return '图标过大（解码后超过 64 KB）'
+  const png = head.startsWith('\x89PNG\r\n\x1a\n')
+  const jpeg = head.startsWith('\xff\xd8\xff')
+  const webp = head.length >= 12 && head.slice(0, 4) === 'RIFF' && head.slice(8, 12) === 'WEBP'
+  if (!png && !jpeg && !webp) return '图标内容不是有效的 PNG / JPEG / WEBP'
+  return ''
+}
+
+function manifestRawError(value) {
+  const stack = [[value, 1]]
+  while (stack.length) {
+    const [item, depth] = stack.pop()
+    if (depth > 32) return '插件清单嵌套过深'
+    if (typeof item === 'string') {
+      if (item.includes('\u0000')) return '插件清单包含非法字符'
+    } else if (Array.isArray(item)) {
+      for (const child of item) stack.push([child, depth + 1])
+    } else if (item && typeof item === 'object') {
+      for (const [key, child] of Object.entries(item)) {
+        if (key.includes('\u0000')) return '插件清单包含非法字符'
+        stack.push([child, depth + 1])
+      }
+    }
+  }
+  return ''
+}
+
+function manifestCheckError(manifest) {
+  const rawError = manifestRawError(manifest)
+  if (rawError) return rawError
+  if (manifest.id !== detail.value.plugin_id || manifest.version !== detail.value.version) {
+    return '清单里的 id / 版本不能修改'
+  }
+  let normalized
+  try {
+    normalized = normalizeManifest(manifest)
+  } catch (error) {
+    return String(error?.message || '插件清单格式不合法')
+  }
+  const tagError = tagListError(manifest.tags, '清单')
+  if (tagError) return tagError
+  if (utf8Bytes(JSON.stringify(normalized)) > EDIT_LIMITS.manifestBytes) {
+    return '插件清单过大（上限 64 KB）'
+  }
+  return ''
+}
+
+/**
+ * 审核通过前的逐字段预检：只校验真正会提交的改动字段，规则与后端审核编辑一致。
+ * 返回 errors 供字段下方就地展示，firstKey 指向 DOM 顺序上最先出错的位置。
+ */
 function validateEditForm() {
-  if (editDiffKeys.value.includes('manifest')) {
-    const manifest = parseManifestText(editForm.value.manifestText)
-    if (!manifest) {
-      message.error('清单不是合法的 JSON 对象')
-      return false
+  const form = editForm.value
+  const diffs = editDiffKeys.value
+  const errors = {}
+  const setError = (key, text) => {
+    if (text && !errors[key]) errors[key] = text
+  }
+
+  if (diffs.includes('name')) {
+    const name = String(form.name || '').trim()
+    if (!name) setError('name', '名称不能为空')
+    else if (name.length > EDIT_LIMITS.name) {
+      setError('name', `名称不能超过 ${EDIT_LIMITS.name} 个字符（当前 ${name.length} 个字符）`)
     }
-    if (manifest.id !== detail.value.plugin_id || manifest.version !== detail.value.version) {
-      message.error('清单里的 id 与版本不能修改')
-      return false
+  }
+  if (diffs.includes('summary')) {
+    const summary = String(form.summary || '').trim()
+    if (!summary) setError('summary', '简介不能为空')
+    else if (summary.length > EDIT_LIMITS.summary) {
+      setError('summary', `简介不能超过 ${EDIT_LIMITS.summary} 个字符（当前 ${summary.length} 个字符）`)
     }
   }
-  if (!editForm.value.name.trim()) {
-    message.error('名称不能为空')
-    return false
+  if (diffs.includes('description')) {
+    const description = sanitizeMultiline(form.description).trim()
+    if (description.length > EDIT_LIMITS.description) {
+      setError(
+        'description',
+        `详细说明不能超过 ${EDIT_LIMITS.description} 个字符（当前 ${description.length} 个字符）`,
+      )
+    }
   }
-  if (!editForm.value.summary.trim()) {
-    message.error('简介不能为空')
-    return false
+  if (diffs.includes('category')) {
+    const category = String(form.category || '').trim()
+    if (category.length > EDIT_LIMITS.category) {
+      setError('category', `分类不能超过 ${EDIT_LIMITS.category} 个字符（当前 ${category.length} 个字符）`)
+    }
   }
-  if (editDiffKeys.value.includes('source') && !editForm.value.source.trim()) {
-    message.error('入口源码不能为空')
-    return false
+  if (diffs.includes('tags')) setError('tags', tagListError(form.tags))
+  if (diffs.includes('icon')) setError('icon', iconCheckError(form.icon))
+  if (diffs.includes('changelog')) {
+    const bytes = utf8Bytes(sanitizeMultiline(form.changelog).trim())
+    if (bytes > EDIT_LIMITS.changelogBytes) {
+      setError('changelog', `更新日志不能超过 5 KB（当前 ${(bytes / 1024).toFixed(1)} KB）`)
+    }
+  }
+
+  const manifest = parseManifestText(form.manifestText)
+  if (diffs.includes('manifest')) {
+    if (!manifest) setError('manifest', '清单不是合法的 JSON 对象')
+    else setError('manifest', manifestCheckError(manifest))
   }
   // 更新日志正文与清单里的 changelog 路径必须同时存在或同时移除，否则后端会 422；
   // 前端先提示，避免审核员填完正文才发现还要去改清单。
-  const manifestForChangelog = parseManifestText(editForm.value.manifestText)
-  if (manifestForChangelog) {
-    const changelogPath = typeof manifestForChangelog.changelog === 'string'
-      ? manifestForChangelog.changelog.trim()
-      : ''
-    const changelogText = String(editForm.value.changelog || '').trim()
+  if (manifest) {
+    const changelogPath = typeof manifest.changelog === 'string' ? manifest.changelog.trim() : ''
+    const changelogText = sanitizeMultiline(form.changelog).trim()
     if (changelogText && !changelogPath) {
-      message.error('填写了更新日志，但清单没有 changelog 路径；请在清单里加上例如 "changelog": "changelog.md"')
-      return false
-    }
-    if (!changelogText && changelogPath) {
-      message.error('清单仍指向更新日志文件；清空正文时请同时在清单里移除 changelog 字段')
-      return false
+      setError('changelog', '填写了更新日志，但清单没有 changelog 路径；请在清单里加上例如 "changelog": "changelog.md"')
+    } else if (!changelogText && changelogPath) {
+      setError('changelog', '清单仍指向更新日志文件；清空正文时请同时在清单里移除 changelog 字段')
     }
   }
-  return true
+  if (diffs.includes('source')) {
+    const source = String(form.source || '')
+    if (!source.trim()) setError('source', '入口源码不能为空')
+    else if (source.includes('\u0000')) setError('source', '入口源码包含非法字符')
+    else if (utf8Bytes(source) > EDIT_LIMITS.sourceBytes) {
+      setError('source', '插件入口源码过大（上限 2 MB）')
+    }
+  }
+
+  const firstKey = EDIT_FIELD_ORDER.find(key => errors[key]) || ''
+  return { errors, firstKey }
+}
+
+function setEditFieldEl(key, el) {
+  if (el) editFieldEls.set(key, el)
+  else editFieldEls.delete(key)
+}
+
+/** 预检失败时把焦点和视口带到第一个出错的字段，错误文案已在字段下方就地展示 */
+function focusEditError(key) {
+  const wrapper = editFieldEls.get(key)
+  if (!wrapper) return
+  wrapper.scrollIntoView({ block: 'center', behavior: reduceMotion.value ? 'auto' : 'smooth' })
+  if (key === 'tags' || key === 'icon') {
+    wrapper.focus({ preventScroll: true })
+    return
+  }
+  const control = wrapper.querySelector('textarea, input:not([type="file"])')
+  if (control) control.focus({ preventScroll: true })
+  else wrapper.focus({ preventScroll: true })
+}
+
+/** 给 NInput 内层控件补 id 与错误态 aria 关联；错误只在预检触发后才存在 */
+function editInputProps(key, id) {
+  const error = editErrors.value[key]
+  return {
+    id,
+    'aria-invalid': error ? 'true' : undefined,
+    'aria-describedby': error ? `review-edit-error-${key}` : undefined,
+  }
 }
 
 function scheduleDraftSave() {
@@ -863,6 +1121,7 @@ async function clearDraft(submissionId = detail.value?.id) {
 
 function discardEdits() {
   resetEditForm(detail.value)
+  editErrors.value = {}
   editRestored.value = false
   reviewBlock.value = null
   clearDraft()
@@ -941,6 +1200,10 @@ const licenseOptions = [
 
 watch(editForm, () => {
   if (draftWatchPaused || !detail.value) return
+  // 预检错误已在展示时随输入重算：修好的字段立即消错，未修的继续保留
+  if (Object.keys(editErrors.value).length) {
+    editErrors.value = hasEdits.value ? validateEditForm().errors : {}
+  }
   if (!hasEdits.value) {
     clearDraft()
     return
@@ -963,12 +1226,12 @@ function applyAnalysisPayload(payload) {
   if (!analysis.value) analysisEditsStale.value = false
 }
 
-function scheduleAnalysisPoll(id) {
+function scheduleAnalysisPoll(id, delay = ANALYSIS_POLL_INTERVAL_MS) {
   if (analysisPollTimer || !analysisBusy.value) return
   analysisPollTimer = setTimeout(() => {
     analysisPollTimer = null
     pollAnalysis(id)
-  }, 2000)
+  }, delay)
 }
 
 async function pollAnalysis(id) {
@@ -980,7 +1243,10 @@ async function pollAnalysis(id) {
     applyAnalysisPayload(payload)
     analysisLoadFailed.value = false
     analysisError.value = ''
+    analysisPollRetries = 0
+    analysisRetrying.value = false
     if (analysisBusy.value) {
+      analysisRunning.value = true
       analysisStalled.value = false
       scheduleAnalysisPoll(id)
       return
@@ -1000,6 +1266,17 @@ async function pollAnalysis(id) {
     }
   } catch (error) {
     if (seq !== analysisSeq || !drawerOpen.value || detail.value?.id !== id) return
+    if (analysisBusy.value && analysisPollRetries < ANALYSIS_POLL_RETRY_DELAYS.length) {
+      const delay = ANALYSIS_POLL_RETRY_DELAYS[analysisPollRetries]
+      analysisPollRetries += 1
+      analysisRunning.value = true
+      analysisStalled.value = false
+      analysisRetrying.value = true
+      scheduleAnalysisPoll(id, delay)
+      return
+    }
+    analysisPollRetries = 0
+    analysisRetrying.value = false
     analysisRunning.value = false
     analysisStalled.value = analysisBusy.value
     analysisError.value = errorMessage(error, '读取辅助审查状态失败')
@@ -1008,6 +1285,8 @@ async function pollAnalysis(id) {
 
 async function loadAnalysis(id) {
   stopAnalysisPoll()
+  analysisPollRetries = 0
+  analysisRetrying.value = false
   const seq = ++analysisSeq
   analysisLoading.value = true
   analysisLoadFailed.value = false
@@ -1057,6 +1336,8 @@ async function runAnalysis() {
   }
   const force = Boolean(analysis.value)
   const seq = ++analysisSeq
+  analysisPollRetries = 0
+  analysisRetrying.value = false
   analysisRunning.value = true
   analysisStalled.value = false
   analysisError.value = ''
@@ -1117,6 +1398,7 @@ async function review(item, status) {
   const unpublishing = status === 'rejected' && fromStatus === 'approved'
   if (status === 'rejected' && !note.value.trim()) {
     message.warning(unpublishing ? '下架时请填写原因，提交者会看到这段说明' : '拒绝时请填写原因，提交者会看到这段说明')
+    noteInputRef.value?.focus?.()
     return
   }
   const editing = hasEdits.value
@@ -1131,13 +1413,20 @@ async function review(item, status) {
     if (!discard) return
     await clearDraft(item.id)
     resetEditForm(detail.value)
+    editErrors.value = {}
     editOpen.value = false
     editRestored.value = false
     reviewBlock.value = null
   }
   let edits = null
   if (status === 'approved' && editing) {
-    if (!validateEditForm()) return
+    const validation = validateEditForm()
+    editErrors.value = validation.errors
+    if (validation.firstKey) {
+      editOpen.value = true
+      nextTick(() => focusEditError(validation.firstKey))
+      return
+    }
     edits = buildEditsPayload()
   }
   if (status === 'pending') {
@@ -1193,6 +1482,7 @@ async function review(item, status) {
       detailError.value = ''
       note.value = ''
       reviewBlock.value = null
+      editErrors.value = {}
       resetEditForm(updated)
       editOpen.value = false
       editRestored.value = false
@@ -1215,6 +1505,7 @@ async function review(item, status) {
     if (error?.code === 'submission_changed') {
       await clearDraft(item.id)
       resetEditForm(detail.value)
+      editErrors.value = {}
       editOpen.value = false
       editRestored.value = false
       message.error('提交内容已更新，本地草稿已放弃，请重新审核')
@@ -1243,6 +1534,39 @@ async function review(item, status) {
     if (error?.code === 'invalid_transition') {
       const base = String(error?.message || '当前状态不允许该操作').replace(/[。.!！]+$/, '')
       message.error(`${base}，请刷新后重试`)
+      return
+    }
+    if (error?.code === 'review_note_required') {
+      message.error(error?.message || '拒绝时必须填写原因，提交者会看到这段说明')
+      noteInputRef.value?.focus?.()
+      return
+    }
+    if (error?.code === 'edits_require_approval') {
+      message.error(error?.message || '只有通过上架时才能应用审核修改')
+      return
+    }
+    if (error?.code === 'edits_not_allowed') {
+      const base = String(error?.message || '只有待审核的提交可以修改').replace(/[。.!！]+$/, '')
+      message.error(`${base}，请刷新后重试`)
+      return
+    }
+    if (error?.code === 'self_review_forbidden') {
+      message.error(error?.message || '不能审核自己提交的插件，请让其他审核员处理')
+      return
+    }
+    if (error?.code === 'invalid_request') {
+      // 后端字段级中文原因直接展示；同时留在审核区避免 toast 消失后无从对照
+      const text = String(error?.message || '提交内容不符合校验要求，请修改后重试')
+      reviewBlock.value = { action: '', message: text, note: '' }
+      message.error(text)
+      return
+    }
+    if (error?.code === 'rate_limited' || Number(error?.retryAfterSeconds) > 0) {
+      message.error(errorMessage(error, '操作过于频繁，请稍后再试'))
+      return
+    }
+    if (['network_error', 'offline', 'invalid_response'].includes(error?.code)) {
+      message.error(`${error?.message || '网络异常，请稍后重试'}；审核结果可能未确认，请刷新详情后再试`)
       return
     }
     message.error(errorMessage(error, '审核失败，请稍后重试'))
@@ -1315,6 +1639,12 @@ onMounted(() => {
   load()
   loadHljs()
   openRequestedItem()
+  window.addEventListener('resize', updateTabScroll)
+  if (typeof ResizeObserver !== 'undefined' && tabScroller.value) {
+    tabResizeObserver = new ResizeObserver(updateTabScroll)
+    tabResizeObserver.observe(tabScroller.value)
+  }
+  nextTick(syncTabBar)
 })
 
 watch(() => route.query.id, (value) => {
@@ -1329,6 +1659,9 @@ onBeforeUnmount(() => {
   clearTimeout(searchTimer)
   if (draftTimer) clearTimeout(draftTimer)
   stopAnalysisPoll()
+  window.removeEventListener('resize', updateTabScroll)
+  tabResizeObserver?.disconnect()
+  tabResizeObserver = null
   deepLinkSeq += 1
   openIntent += 1
 })
@@ -1337,19 +1670,39 @@ onBeforeUnmount(() => {
 <template>
   <div class="console-plugins">
     <div class="plugins-toolbar">
-      <div class="tab-group" role="tablist">
-        <button
-          v-for="option in FILTERS"
-          :key="option.value"
-          class="tab-btn"
-          :class="{ 'tab-btn--on': filter === option.value }"
-          type="button"
-          role="tab"
-          :aria-selected="filter === option.value"
-          @click="setFilter(option.value)"
+      <div class="tab-group">
+        <div
+          ref="tabScroller"
+          class="tab-scroller"
+          role="tablist"
+          aria-label="按审核状态筛选"
+          @scroll.passive="updateTabScroll"
         >
-          {{ option.label }}
-        </button>
+          <button
+            v-for="(option, index) in FILTERS"
+            :key="option.value || 'all'"
+            type="button"
+            role="tab"
+            class="tab-btn"
+            :class="{ 'tab-btn--on': filter === option.value }"
+            :aria-selected="filter === option.value"
+            :tabindex="filter === option.value ? 0 : -1"
+            @click="setFilter(option.value)"
+            @keydown="onTabKeydown($event, index)"
+          >
+            {{ option.label }}
+          </button>
+        </div>
+        <span
+          class="tab-fade tab-fade--left"
+          :class="{ 'tab-fade--visible': tabScroll.left }"
+          aria-hidden="true"
+        />
+        <span
+          class="tab-fade tab-fade--right"
+          :class="{ 'tab-fade--visible': tabScroll.right }"
+          aria-hidden="true"
+        />
       </div>
       <div class="toolbar-actions">
         <div class="plugin-search">
@@ -1686,7 +2039,9 @@ onBeforeUnmount(() => {
               </AppButton>
             </div>
             <p v-if="analysisBusy && analysisRunning" class="analysis-meta">
-              {{ analysisJob?.status === 'queued' ? '分析任务排队中，结果会自动更新…' : '正在调用模型分析，结果会自动更新…' }}
+              {{ analysisRetrying
+                ? '读取分析状态失败，正在自动重试…'
+                : (analysisJob?.status === 'queued' ? '分析任务排队中，结果会自动更新…' : '正在调用模型分析，结果会自动更新…') }}
             </p>
             <p v-else-if="analysisBusy && analysisStalled" class="analysis-meta">
               后台分析仍在进行；点击「继续查询」重新获取结果，不会重复发起分析。
@@ -1841,40 +2196,120 @@ onBeforeUnmount(() => {
             <Transition name="review-edit-reveal">
               <div v-if="editOpen" class="review-edit-body">
                 <div class="review-edit-grid">
-                  <label class="review-edit-field">
+                  <label
+                    class="review-edit-field"
+                    for="review-edit-name"
+                    :ref="el => setEditFieldEl('name', el)"
+                    tabindex="-1"
+                  >
                     <span class="review-edit-label">名称</span>
-                    <NInput v-model:value="editForm.name" :maxlength="80" />
+                    <NInput
+                      v-model:value="editForm.name"
+                      :maxlength="80"
+                      :status="editErrors.name ? 'error' : undefined"
+                      :input-props="editInputProps('name', 'review-edit-name')"
+                    />
+                    <p v-if="editErrors.name" id="review-edit-error-name" class="review-edit-error" role="alert">
+                      {{ editErrors.name }}
+                    </p>
                   </label>
-                  <label class="review-edit-field">
+                  <label
+                    class="review-edit-field"
+                    for="review-edit-category"
+                    :ref="el => setEditFieldEl('category', el)"
+                    tabindex="-1"
+                  >
                     <span class="review-edit-label">分类</span>
-                    <NInput v-model:value="editForm.category" :maxlength="40" />
+                    <NInput
+                      v-model:value="editForm.category"
+                      :maxlength="40"
+                      :status="editErrors.category ? 'error' : undefined"
+                      :input-props="editInputProps('category', 'review-edit-category')"
+                    />
+                    <p
+                      v-if="editErrors.category"
+                      id="review-edit-error-category"
+                      class="review-edit-error"
+                      role="alert"
+                    >
+                      {{ editErrors.category }}
+                    </p>
                   </label>
                 </div>
-                <label class="review-edit-field">
+                <label
+                  class="review-edit-field"
+                  for="review-edit-summary"
+                  :ref="el => setEditFieldEl('summary', el)"
+                  tabindex="-1"
+                >
                   <span class="review-edit-label">简介</span>
-                  <NInput v-model:value="editForm.summary" :maxlength="200" />
+                  <NInput
+                    v-model:value="editForm.summary"
+                    :maxlength="200"
+                    :status="editErrors.summary ? 'error' : undefined"
+                    :input-props="editInputProps('summary', 'review-edit-summary')"
+                  />
+                  <p v-if="editErrors.summary" id="review-edit-error-summary" class="review-edit-error" role="alert">
+                    {{ editErrors.summary }}
+                  </p>
                 </label>
-                <label class="review-edit-field">
+                <label
+                  class="review-edit-field"
+                  for="review-edit-description"
+                  :ref="el => setEditFieldEl('description', el)"
+                  tabindex="-1"
+                >
                   <span class="review-edit-label">详细说明</span>
                   <NInput
                     v-model:value="editForm.description"
                     type="textarea"
                     :autosize="{ minRows: 2, maxRows: 5 }"
                     :maxlength="4000"
+                    :status="editErrors.description ? 'error' : undefined"
+                    :input-props="editInputProps('description', 'review-edit-description')"
                   />
+                  <p
+                    v-if="editErrors.description"
+                    id="review-edit-error-description"
+                    class="review-edit-error"
+                    role="alert"
+                  >
+                    {{ editErrors.description }}
+                  </p>
                 </label>
                 <div class="review-edit-grid">
-                  <div class="review-edit-field">
-                    <span class="review-edit-label">标签</span>
-                    <NDynamicTags v-model:value="editForm.tags" />
+                  <div
+                    class="review-edit-field"
+                    :ref="el => setEditFieldEl('tags', el)"
+                    tabindex="-1"
+                    role="group"
+                    aria-labelledby="review-edit-tags-label"
+                    :aria-describedby="editErrors.tags ? 'review-edit-error-tags' : undefined"
+                  >
+                    <span id="review-edit-tags-label" class="review-edit-label">标签</span>
+                    <NDynamicTags v-model:value="editForm.tags" :max="EDIT_LIMITS.tags" />
+                    <p v-if="editErrors.tags" id="review-edit-error-tags" class="review-edit-error" role="alert">
+                      {{ editErrors.tags }}
+                    </p>
                   </div>
                   <label class="review-edit-field">
                     <span class="review-edit-label">开源声明</span>
-                    <NSelect v-model:value="editForm.license" :options="licenseOptions" />
+                    <NSelect
+                      v-model:value="editForm.license"
+                      :options="licenseOptions"
+                      aria-label="开源声明"
+                    />
                   </label>
                 </div>
-                <div class="review-edit-field">
-                  <span class="review-edit-label">图标</span>
+                <div
+                  class="review-edit-field"
+                  :ref="el => setEditFieldEl('icon', el)"
+                  tabindex="-1"
+                  role="group"
+                  aria-labelledby="review-edit-icon-label"
+                  :aria-describedby="editErrors.icon ? 'review-edit-error-icon' : undefined"
+                >
+                  <span id="review-edit-icon-label" class="review-edit-label">图标</span>
                   <div class="review-edit-icon-row">
                     <img v-if="editForm.icon" class="review-edit-icon" :src="editForm.icon" alt="" />
                     <span v-else class="review-edit-icon review-edit-icon--empty">无</span>
@@ -1904,16 +2339,39 @@ onBeforeUnmount(() => {
                       @change="onIconFileChange"
                     />
                   </div>
+                  <p v-if="editErrors.icon" id="review-edit-error-icon" class="review-edit-error" role="alert">
+                    {{ editErrors.icon }}
+                  </p>
                 </div>
-                <label class="review-edit-field">
+                <label
+                  class="review-edit-field"
+                  for="review-edit-changelog"
+                  :ref="el => setEditFieldEl('changelog', el)"
+                  tabindex="-1"
+                >
                   <span class="review-edit-label">更新日志</span>
                   <NInput
                     v-model:value="editForm.changelog"
                     type="textarea"
                     :autosize="{ minRows: 2, maxRows: 6 }"
+                    :status="editErrors.changelog ? 'error' : undefined"
+                    :input-props="editInputProps('changelog', 'review-edit-changelog')"
                   />
+                  <p
+                    v-if="editErrors.changelog"
+                    id="review-edit-error-changelog"
+                    class="review-edit-error"
+                    role="alert"
+                  >
+                    {{ editErrors.changelog }}
+                  </p>
                 </label>
-                <label class="review-edit-field">
+                <label
+                  class="review-edit-field"
+                  for="review-edit-manifest"
+                  :ref="el => setEditFieldEl('manifest', el)"
+                  tabindex="-1"
+                >
                   <span class="review-edit-label">清单（JSON）</span>
                   <NInput
                     v-model:value="editForm.manifestText"
@@ -1921,9 +2379,24 @@ onBeforeUnmount(() => {
                     type="textarea"
                     :autosize="{ minRows: 8, maxRows: 18 }"
                     spellcheck="false"
+                    :status="editErrors.manifest ? 'error' : undefined"
+                    :input-props="editInputProps('manifest', 'review-edit-manifest')"
                   />
+                  <p
+                    v-if="editErrors.manifest"
+                    id="review-edit-error-manifest"
+                    class="review-edit-error"
+                    role="alert"
+                  >
+                    {{ editErrors.manifest }}
+                  </p>
                 </label>
-                <label class="review-edit-field">
+                <label
+                  class="review-edit-field"
+                  for="review-edit-source"
+                  :ref="el => setEditFieldEl('source', el)"
+                  tabindex="-1"
+                >
                   <span class="review-edit-label">入口源码</span>
                   <NInput
                     v-model:value="editForm.source"
@@ -1931,7 +2404,17 @@ onBeforeUnmount(() => {
                     type="textarea"
                     :autosize="{ minRows: 10, maxRows: 22 }"
                     spellcheck="false"
+                    :status="editErrors.source ? 'error' : undefined"
+                    :input-props="editInputProps('source', 'review-edit-source')"
                   />
+                  <p
+                    v-if="editErrors.source"
+                    id="review-edit-error-source"
+                    class="review-edit-error"
+                    role="alert"
+                  >
+                    {{ editErrors.source }}
+                  </p>
                 </label>
                 <div class="review-edit-foot">
                   <span class="inline-hint">
@@ -1957,6 +2440,7 @@ onBeforeUnmount(() => {
           <section class="detail-section">
             <h3 class="detail-section-title">审核备注</h3>
             <NInput
+              ref="noteInputRef"
               v-model:value="note"
               type="textarea"
               :autosize="{ minRows: 2, maxRows: 4 }"
@@ -2163,15 +2647,68 @@ onBeforeUnmount(() => {
 }
 
 .tab-group {
+  position: relative;
   display: inline-flex;
-  gap: 2px;
-  padding: 3px;
+  min-width: 0;
+  max-width: 100%;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--muted);
 }
 
+.tab-scroller {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 3px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border-radius: inherit;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x;
+}
+
+.tab-scroller::-webkit-scrollbar {
+  display: none;
+}
+
+.tab-fade {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  width: 30px;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.tab-fade--visible {
+  opacity: 1;
+}
+
+.tab-fade--left {
+  left: 0;
+  background: linear-gradient(to right, var(--muted) 28%, transparent);
+}
+
+.tab-fade--right {
+  right: 0;
+  background: linear-gradient(to left, var(--muted) 28%, transparent);
+}
+
+html[data-motion='reduced'] .tab-fade {
+  transition: none;
+}
+
 .tab-btn {
+  flex: 0 0 auto;
   height: 28px;
   padding: 0 12px;
   border: none;
@@ -2180,6 +2717,7 @@ onBeforeUnmount(() => {
   color: var(--muted-foreground);
   font-family: inherit;
   font-size: 0.8125rem;
+  white-space: nowrap;
   cursor: pointer;
   transition: color 0.2s ease, background-color 0.2s ease;
 }
@@ -2190,7 +2728,7 @@ onBeforeUnmount(() => {
 
 .tab-btn:focus-visible {
   outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  outline-offset: 1px;
 }
 
 .tab-btn--on {
@@ -2623,6 +3161,14 @@ onBeforeUnmount(() => {
   font-size: 0.8rem;
   color: var(--muted-foreground);
   transition: color 0.4s ease;
+}
+
+.review-edit-error {
+  margin: 0;
+  padding: 0;
+  color: var(--destructive);
+  font-size: 0.8rem;
+  line-height: 1.5;
 }
 
 .review-edit-icon-row {

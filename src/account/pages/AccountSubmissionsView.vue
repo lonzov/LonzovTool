@@ -23,6 +23,7 @@ import AppDrawer from '../../components/ui/AppDrawer.vue'
 import AppModal from '../../components/ui/AppModal.vue'
 import ConsoleSkeleton from '../../console/components/ConsoleSkeleton.vue'
 import { confirmDialog } from '../../composables/useConfirm.js'
+import { reduceMotion } from '../../composables/useMotion.js'
 import {
   isMarketInstalledPlugin, localUid, pluginList, pluginUid,
 } from '../../composables/useRawJsonPlugins.js'
@@ -48,6 +49,16 @@ const STATUS_TONE = {
   rejected: 'destructive',
   withdrawn: 'neutral',
   superseded: 'superseded',
+}
+
+/** 上架后被下架的提交在作者侧显示为「已下架」，与从未通过的「审核未通过」区分 */
+function isUnpublished(item) {
+  return item?.status === 'rejected' && item?.was_published === true
+}
+
+function statusLabel(item) {
+  if (!item) return ''
+  return isUnpublished(item) ? '已下架' : (item.status_label || '')
 }
 
 const CATEGORY_VISUALS = {
@@ -186,10 +197,11 @@ const detailCallout = computed(() => {
   const item = detailItem.value
   if (!item) return null
   if (item.status === 'rejected') {
+    const unpublished = isUnpublished(item)
     return {
       tone: 'destructive',
-      title: '审核未通过',
-      text: item.review_note || '请修改后重新提交。',
+      title: unpublished ? '已下架' : '审核未通过',
+      text: item.review_note || (unpublished ? '该版本已从市场下架，修改后可重新提交审核。' : '请修改后重新提交。'),
     }
   }
   if (item.status === 'approved') {
@@ -251,6 +263,7 @@ async function load({ resetPage = false, clear = false } = {}) {
     }
     categories.value = Array.isArray(payload?.categories) ? payload.categories : []
     loadedAt.value = Date.now()
+    nextTick(syncTabBar)
   } catch (thrown) {
     if (seq !== requestSeq) return
     error.value = thrown?.message || '加载提交记录失败'
@@ -268,6 +281,72 @@ function changePage(value) {
   page.value = value
   load({ clear: true })
 }
+
+// ===== 状态分类栏：单行横向滚动 =====
+const tabScroller = ref(null)
+const tabScroll = ref({ left: false, right: false })
+let tabResizeObserver = null
+
+function updateTabScroll() {
+  const el = tabScroller.value
+  if (!el) return
+  const max = el.scrollWidth - el.clientWidth
+  tabScroll.value = {
+    left: el.scrollLeft > 1,
+    right: max > 1 && el.scrollLeft < max - 1,
+  }
+}
+
+/** 当前状态标签滚入视野：只在被裁掉时滚动，完整可见时只刷新边缘渐隐 */
+function revealActiveTab() {
+  const el = tabScroller.value
+  if (!el) return
+  const active = el.querySelector('.tab-btn--on')
+  if (!active) return
+  const elRect = el.getBoundingClientRect()
+  const activeRect = active.getBoundingClientRect()
+  const left = activeRect.left - elRect.left + el.scrollLeft
+  const right = left + activeRect.width
+  const viewLeft = el.scrollLeft
+  const viewRight = viewLeft + el.clientWidth
+  if (left < viewLeft || right > viewRight) {
+    const pad = 12
+    const max = Math.max(0, el.scrollWidth - el.clientWidth)
+    const target = left < viewLeft
+      ? Math.max(0, Math.min(left - pad, max))
+      : Math.min(right - el.clientWidth + pad, max)
+    el.scrollTo({ left: target, behavior: reduceMotion.value ? 'auto' : 'smooth' })
+  }
+  updateTabScroll()
+}
+
+function syncTabBar() {
+  updateTabScroll()
+  revealActiveTab()
+}
+
+function focusTabAt(index) {
+  nextTick(() => {
+    tabScroller.value?.querySelectorAll('.tab-btn')[index]?.focus()
+    revealActiveTab()
+  })
+}
+
+function onTabKeydown(event, index) {
+  const count = statusOptions.value.length
+  let next = -1
+  if (event.key === 'ArrowRight') next = (index + 1) % count
+  else if (event.key === 'ArrowLeft') next = (index - 1 + count) % count
+  else if (event.key === 'Home') next = 0
+  else if (event.key === 'End') next = count - 1
+  if (next < 0) return
+  event.preventDefault()
+  if (next === index) return
+  changeStatus(statusOptions.value[next].value)
+  focusTabAt(next)
+}
+
+watch(status, () => nextTick(syncTabBar))
 
 function onSearchInput() {
   clearTimeout(searchTimer)
@@ -559,6 +638,11 @@ function tagsText(item) {
 }
 
 onMounted(async () => {
+  window.addEventListener('resize', updateTabScroll)
+  if (typeof ResizeObserver !== 'undefined' && tabScroller.value) {
+    tabResizeObserver = new ResizeObserver(updateTabScroll)
+    tabResizeObserver.observe(tabScroller.value)
+  }
   await load()
   await openFocusedSubmission()
 })
@@ -576,6 +660,9 @@ onBeforeUnmount(() => {
   clearTimeout(searchTimer)
   focusSeq += 1
   removeAfterEach()
+  window.removeEventListener('resize', updateTabScroll)
+  tabResizeObserver?.disconnect()
+  tabResizeObserver = null
 })
 </script>
 
@@ -621,20 +708,40 @@ onBeforeUnmount(() => {
 
     <section class="submissions-panel">
       <div class="panel-toolbar">
-        <div class="tab-group" role="tablist" aria-label="按状态筛选">
-          <button
-            v-for="option in statusOptions"
-            :key="option.value || 'all'"
-            type="button"
-            role="tab"
-            class="tab-btn"
-            :class="{ 'tab-btn--on': status === option.value }"
-            :aria-selected="status === option.value"
-            @click="changeStatus(option.value)"
+        <div class="tab-group">
+          <div
+            ref="tabScroller"
+            class="tab-scroller"
+            role="tablist"
+            aria-label="按状态筛选"
+            @scroll.passive="updateTabScroll"
           >
-            <span>{{ option.label }}</span>
-            <span class="tab-count">{{ option.count }}</span>
-          </button>
+            <button
+              v-for="(option, index) in statusOptions"
+              :key="option.value || 'all'"
+              type="button"
+              role="tab"
+              class="tab-btn"
+              :class="{ 'tab-btn--on': status === option.value }"
+              :aria-selected="status === option.value"
+              :tabindex="status === option.value ? 0 : -1"
+              @click="changeStatus(option.value)"
+              @keydown="onTabKeydown($event, index)"
+            >
+              <span>{{ option.label }}</span>
+              <span class="tab-count">{{ option.count }}</span>
+            </button>
+          </div>
+          <span
+            class="tab-fade tab-fade--left"
+            :class="{ 'tab-fade--visible': tabScroll.left }"
+            aria-hidden="true"
+          />
+          <span
+            class="tab-fade tab-fade--right"
+            :class="{ 'tab-fade--visible': tabScroll.right }"
+            aria-hidden="true"
+          />
         </div>
 
         <div class="toolbar-tools">
@@ -741,7 +848,7 @@ onBeforeUnmount(() => {
                       <span class="plugin-name">{{ item.name }}</span>
                       <span v-if="item.review_changes?.length" class="review-edit-tag">审核修改</span>
                       <span class="status-pill mobile-status" :class="`status-pill--${STATUS_TONE[item.status] || 'neutral'}`">
-                        {{ item.status_label }}
+                        {{ statusLabel(item) }}
                       </span>
                     </span>
                     <span class="plugin-meta-line">
@@ -758,13 +865,13 @@ onBeforeUnmount(() => {
                 <NTooltip v-if="item.review_note" placement="top">
                   <template #trigger>
                     <span class="status-pill" :class="`status-pill--${STATUS_TONE[item.status] || 'neutral'}`">
-                      {{ item.status_label }}
+                      {{ statusLabel(item) }}
                     </span>
                   </template>
                   {{ item.review_note }}
                 </NTooltip>
                 <span v-else class="status-pill" :class="`status-pill--${STATUS_TONE[item.status] || 'neutral'}`">
-                  {{ item.status_label }}
+                  {{ statusLabel(item) }}
                 </span>
               </td>
               <td class="cell-category">{{ item.category || '—' }}</td>
@@ -827,7 +934,7 @@ onBeforeUnmount(() => {
             <div class="detail-name-row">
               <h2>{{ detailItem.name }}</h2>
               <span class="status-pill" :class="`status-pill--${STATUS_TONE[detailItem.status] || 'neutral'}`">
-                {{ detailItem.status_label }}
+                {{ statusLabel(detailItem) }}
               </span>
             </div>
             <p>{{ detailItem.plugin_key }} · v{{ detailItem.version }}</p>
@@ -924,7 +1031,7 @@ onBeforeUnmount(() => {
           </AppButton>
           <AppButton
             v-if="detailItem.can_delete"
-            variant="text"
+            variant="outline"
             size="sm"
             :icon="Delete24Regular"
             @click="remove(detailItem)"
@@ -1046,15 +1153,59 @@ onBeforeUnmount(() => {
 }
 
 .tab-group {
+  position: relative;
   display: inline-flex;
+  min-width: 0;
   max-width: 100%;
-  gap: 2px;
-  padding: 3px;
-  overflow-x: auto;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--muted);
 }
+
+.tab-scroller {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 3px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border-radius: inherit;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x;
+}
+
+.tab-scroller::-webkit-scrollbar { display: none; }
+
+.tab-fade {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  width: 30px;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.tab-fade--visible { opacity: 1; }
+
+.tab-fade--left {
+  left: 0;
+  background: linear-gradient(to right, var(--muted) 28%, transparent);
+}
+
+.tab-fade--right {
+  right: 0;
+  background: linear-gradient(to left, var(--muted) 28%, transparent);
+}
+
+html[data-motion='reduced'] .tab-fade { transition: none; }
 
 .tab-btn {
   display: inline-flex;

@@ -22,6 +22,8 @@ export const loading = ref(false)
 export const loadingMore = ref(false)
 export const clearing = ref(false)
 export const error = ref('')
+/** 加载更多失败单独保存：已加载的列表要保持可见，不能整块切到首屏错误态 */
+export const loadMoreError = ref('')
 export const drawerOpen = ref(false)
 export const nextBefore = ref(null)
 
@@ -89,6 +91,7 @@ export function resetNotifications() {
   items.value = []
   nextBefore.value = null
   error.value = ''
+  loadMoreError.value = ''
   loading.value = false
   loadingMore.value = false
   clearing.value = false
@@ -112,6 +115,7 @@ export function stopNotifications() {
 export async function loadFirstPage() {
   loading.value = true
   error.value = ''
+  loadMoreError.value = ''
   try {
     const payload = await accountFetch(`${LIST_URL}?limit=${PAGE_SIZE}`)
     items.value = Array.isArray(payload?.items) ? payload.items : []
@@ -127,6 +131,7 @@ export async function loadFirstPage() {
 export async function loadMore() {
   if (loadingMore.value || !nextBefore.value) return
   loadingMore.value = true
+  loadMoreError.value = ''
   try {
     const payload = await accountFetch(
       `${LIST_URL}?limit=${PAGE_SIZE}&before=${nextBefore.value}`,
@@ -135,7 +140,7 @@ export async function loadMore() {
     if (typeof payload?.unread_count === 'number') unread.value = payload.unread_count
     nextBefore.value = payload?.next_before ?? null
   } catch (thrown) {
-    error.value = thrown?.message || '加载更多通知失败'
+    loadMoreError.value = thrown?.message || '加载更多通知失败'
   } finally {
     loadingMore.value = false
   }

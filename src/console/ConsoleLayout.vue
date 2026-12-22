@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { NIcon } from 'naive-ui'
 import { Warning24Regular } from '@vicons/fluent'
 import { useSidebarSectionProvider } from '../composables/useSidebarSection.js'
+import { useAccountAuth } from '../account/accountAuth.js'
 import AppButton from '../components/ui/AppButton.vue'
 import ConsolePageHeader from './components/ConsolePageHeader.vue'
 import VerifyIdentityModal from '../account/components/VerifyIdentityModal.vue'
@@ -21,6 +22,7 @@ import { useSensitiveTrust } from './useSensitiveTrust.js'
 const route = useRoute()
 const router = useRouter()
 const { mustChangePassword, permissionsReady, verify } = useConsoleAuth()
+const { isAuthenticated: accountSignedIn } = useAccountAuth()
 const { can } = provideConsolePermissions()
 
 const {
@@ -33,6 +35,7 @@ const {
 
 const checking = ref(true)
 const sessionError = ref('')
+const sessionLost = ref(false)
 
 const navItems = computed(() => visibleConsoleNav(can))
 const current = computed(() => {
@@ -59,6 +62,25 @@ setElevationRequiredHandler(() => {
   const target = route.fullPath
   router.replace({ path: '/console/login', query: { redirect: target } }).catch(() => {})
 })
+
+// 页面内请求遇到 401 时 consoleAuth 只清会话状态；这里补一次回控制台入口的跳转。
+// 主动退出登录也会走同一个 resetSession，但公开站账号会先被注销，此时由退出方自行导航。
+watch(permissionsReady, (ready, wasReady) => {
+  if (ready) {
+    sessionLost.value = false
+    return
+  }
+  if (!wasReady) return
+  sessionLost.value = true
+  if (!accountSignedIn.value) return
+  const target = route.fullPath
+  router.replace({ path: '/console/login', query: { redirect: target } }).catch(() => {})
+})
+
+function relogin() {
+  const target = route.fullPath
+  router.replace({ path: '/console/login', query: { redirect: target } }).catch(() => {})
+}
 
 // 会话有效性以服务端为准：过期、被吊销或提权过期都由 `/me` 这一个接口判定
 async function checkSession() {
@@ -131,9 +153,16 @@ useSidebarSectionProvider('console', () => ({
 
     <p v-if="!permissionsReady && checking" class="console-gate">正在校验会话…</p>
     <div v-else-if="!permissionsReady" class="console-gate">
-      <p class="console-gate-text">{{ sessionError || '会话校验未完成' }}</p>
-      <AppButton variant="outline" size="sm" :disabled="checking" @click="checkSession">
-        重试
+      <p class="console-gate-text">
+        {{ sessionLost ? '会话已失效，请重新登录' : (sessionError || '会话校验未完成') }}
+      </p>
+      <AppButton
+        variant="outline"
+        size="sm"
+        :disabled="checking"
+        @click="sessionLost ? relogin() : checkSession()"
+      >
+        {{ sessionLost ? '重新登录' : '重试' }}
       </AppButton>
     </div>
     <p v-else-if="denied" class="console-gate">没有访问权限</p>

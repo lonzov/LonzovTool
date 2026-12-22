@@ -21,6 +21,7 @@ import {
   items,
   loadFirstPage,
   loadMore,
+  loadMoreError,
   loading,
   loadingMore,
   markAllRead,
@@ -148,7 +149,13 @@ async function handleClearRead() {
         </ul>
 
         <div v-if="nextBefore" class="notice-more">
-          <AppButton variant="outline" size="sm" :disabled="loadingMore" @click="loadMore">
+          <template v-if="loadMoreError">
+            <p class="notice-error notice-more-error" role="alert">{{ loadMoreError }}</p>
+            <AppButton variant="outline" size="sm" :loading="loadingMore" @click="loadMore">
+              重试
+            </AppButton>
+          </template>
+          <AppButton v-else variant="outline" size="sm" :disabled="loadingMore" @click="loadMore">
             {{ loadingMore ? '加载中…' : '加载更多' }}
           </AppButton>
         </div>
@@ -324,8 +331,18 @@ async function handleClearRead() {
 
 .notice-more {
   display: flex;
+  flex-direction: column;
+  align-items: center;
   justify-content: center;
+  gap: 8px;
   padding-top: 4px;
+}
+
+.notice-more-error {
+  margin: 0;
+  text-align: center;
+  font-size: 0.8125rem;
+  line-height: 1.5;
 }
 
 .notice-footer {
