@@ -97,6 +97,11 @@ async function copyUid() {
 }
 
 async function handleLogout() {
+  const confirmed = await confirmDialog({
+    title: '退出登录',
+    message: '退出后需要重新登录才能使用账号功能。确定退出登录吗？',
+  })
+  if (!confirmed) return
   loggingOut.value = true
   try {
     await logout()
@@ -1749,7 +1754,6 @@ onMounted(async () => {
   }
 }
 </style>
-
 
 
 

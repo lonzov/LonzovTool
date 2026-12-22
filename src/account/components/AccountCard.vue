@@ -14,6 +14,7 @@ import {
 } from '@vicons/fluent'
 import { avatarDataUri } from '../avatar.js'
 import { useAccountAuth } from '../accountAuth.js'
+import { confirmDialog } from '../../composables/useConfirm.js'
 import {
   checkNotifications,
   openNotifications,
@@ -114,6 +115,14 @@ async function handleSelect(key) {
   if (destinations[key]) {
     await router.push(destinations[key])
     return
+  }
+
+  if (key === 'logout') {
+    const confirmed = await confirmDialog({
+      title: '退出登录',
+      message: '退出后需要重新登录才能使用账号功能。确定退出登录吗？',
+    })
+    if (!confirmed) return
   }
 
   busy.value = true
