@@ -223,6 +223,7 @@ useRawJsonPluginMarket.js: T显编辑器插件市场：分页搜索/分类标签
   utils:
     apiClient.js: 同源接口请求客户端工厂，统一 CSRF 回填、超时与错误信封映射，各上下文各建一份处理器避免互相覆盖
     analytics.js: Umami 统计桥：账号匿名标识下发、Vue 与路由异常、接口 5xx 上报（含错误编号），tracker 未就绪时自动补发
+    swVersionReport.js: SW 客户端版本上报：按首次/每天活跃/版本变化向 Umami 发 SW+版本 事件，本地指纹去重并携带页面 release
     redirectTarget.js: 登录回跳参数的同源校验，只允许站内绝对路径
     enterSubmit.js: 表单的 Enter 提交判定，跳过输入法组合、文本域及非文本控件
     webauthn.js: 通行密钥的 WebAuthn 选项解码与浏览器凭证 JSON 序列化

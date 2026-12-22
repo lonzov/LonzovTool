@@ -22,6 +22,7 @@ import { startSiteDataSync, stopSiteDataSync } from './composables/useSiteData.j
 import { checkForAppUpdate } from './composables/useSWUpdate.js'
 import { installSectionSignShortcut } from './composables/useSectionSignShortcut.js'
 import { installAnalyticsBridge, reportRouteError, reportVueError } from './utils/analytics.js'
+import { initSWVersionReport } from './utils/swVersionReport.js'
 
 // 模块级变量：存储 vite-ssg 创建的 head 实例，供 App.vue 客户端侧绕过
 // inject(headSymbol) 直接调用 head.push()（避免 Vite Dev 模式下 @unhead/vue
@@ -72,6 +73,7 @@ export const createApp = ViteSSG(
       // 错误上报：Vue 会吞掉组件异常，路由懒加载失败也不会冒泡成未捕获异常，
       // 两者都要手动补；window 级未捕获异常由 Umami 的 data-errors 自动捕获
       installAnalyticsBridge()
+      initSWVersionReport()
       app.config.errorHandler = (error, instance, info) => {
         if (import.meta.env.DEV) console.error(error)
         reportVueError(error, instance, info, router.currentRoute.value?.path || '')

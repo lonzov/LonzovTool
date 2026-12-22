@@ -26,6 +26,8 @@ const LOCAL_ERROR_TTL_MS = 7 * 24 * 3600 * 1000
 const LOCAL_ERROR_MESSAGE_MAX = 180
 
 let pendingIdentify = ''
+const pendingEvents = []
+let loadFlushWired = false
 let lastToastAt = 0
 
 function tracker() {
@@ -55,6 +57,82 @@ function trackEvent(name, data) {
   } catch {
     // 统计失败不影响业务
   }
+}
+
+function attemptPendingEvent(entry) {
+  const target = tracker()
+  if (!target || typeof target.track !== 'function') return false
+  try {
+    target.track(entry.name, entry.data)
+  } catch {
+    return false
+  }
+  try {
+    entry.onDone?.(true)
+  } catch {
+    // 上报后的本地状态写入失败不影响事件已经发出的事实
+  }
+  return true
+}
+
+function flushPendingEvents() {
+  const target = tracker()
+  if (!target || typeof target.track !== 'function') {
+    const dropped = pendingEvents.splice(0)
+    dropped.forEach((entry) => {
+      try {
+        entry.onDone?.(false)
+      } catch {
+        // 上报回调失败不影响后续事件
+      }
+    })
+    return
+  }
+  while (pendingEvents.length) {
+    const entry = pendingEvents.shift()
+    if (!attemptPendingEvent(entry)) {
+      try {
+        entry.onDone?.(false)
+      } catch {
+        // 同上
+      }
+    }
+  }
+}
+
+function wireLoadFlush() {
+  if (
+    loadFlushWired
+    || typeof window === 'undefined'
+    || typeof document === 'undefined'
+    || document.readyState === 'complete'
+  ) {
+    return
+  }
+  loadFlushWired = true
+  window.addEventListener('load', () => {
+    flushIdentify()
+    flushPendingEvents()
+  }, { once: true })
+}
+
+/**
+ * 页面启动期事件：tracker 未就绪时挂到 load 后由 installAnalyticsBridge 补发。
+ * onDone(true) 只在真正调用到 tracker.track 后触发；失败或 tracker 始终不可用时传 false。
+ */
+export function trackEventWhenReady(name, data, onDone) {
+  const entry = { name, data, onDone }
+  if (attemptPendingEvent(entry)) return true
+  if (
+    typeof window === 'undefined'
+    || typeof document === 'undefined'
+    || document.readyState === 'complete'
+  ) {
+    return false
+  }
+  pendingEvents.push(entry)
+  wireLoadFlush()
+  return true
 }
 
 /** 表单漏斗：start 只发一次，submit 每次提交尝试发，success/error 由请求结果决定 */
@@ -97,9 +175,10 @@ export function installAnalyticsBridge() {
   if (typeof window === 'undefined') return
   if (window.umami) {
     flushIdentify()
+    flushPendingEvents()
     return
   }
-  window.addEventListener('load', flushIdentify, { once: true })
+  wireLoadFlush()
 }
 
 function readLocalErrors() {
