@@ -35,7 +35,7 @@
 | `author`      | string   |      | 自报署名，最多80字；市场里的作者以提交账号为准，不参与身份判定                     |
 | `description` | string   |      | 卡片说明，最多4000字                                                               |
 | `category`    | string   |      | 分类，最多40字，缺省显示「生成器」                                                 |
-| `tags`        | string[] |      | 最多6个，每个最多20字；数组元素必须是字符串                                        |
+| `tags`        | string[] |      | 最多6个，每个最多7个字符；数组元素必须是字符串                                      |
 | `fields`      | object[] |      | 参数表单，最多50项，见下一节                                                       |
 | `textInput`   | boolean  |      | 运行弹窗是否显示「输入文本」框，缺省 `true`；控制 `input.text` 是否可查看和编辑    |
 | `entry`       | string   |      | 仅zip：入口脚本相对路径，默认 `index.js`；不能含 `..`，不能指向 `manifest.json`    |
@@ -188,7 +188,7 @@ return { text: `§${green.code}一段绿色文字` }
 | `remove(key)`     | 删除键                                   |
 
 - `key` 规则与参数 `key` 相同：ASCII字母或下划线开头，后续仅ASCII字母、数字、下划线、点、短横线，最长32位；不能使用 `__proto__`、`prototype`、`constructor`。
-- 单个值序列化后 ≤32 KB；一次运行最多写100次；宿主读取时最多加载100个键。
+- 单个值序列化后 ≤32 KB；读取不截断；单次运行最多写100次（`set` 与 `remove` 均计入），超过上限会抛错。
 - 写入在本次生成成功后生效；预览阶段不会落盘（字段的 `persist` 在参数变更时即保存）。
 - 每个插件有独立的存储命名空间（按宿主分配的 `uid` 区分：本地导入为 `local:<插件id>`，市场安装为 `作者uid/插件id`）；不同插件互不可见，具体键格式由宿主维护。
 - 字段 `persist` 与 `input.storage` 共用同一 `uid` 的存储空间，不要让 storage 的 key 和某个字段的 `key` 相同。
