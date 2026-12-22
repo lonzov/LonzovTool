@@ -33,7 +33,10 @@ import RawJsonPluginDrawer from './RawJsonPluginDrawer.vue'
 import RawJsonPluginRunModal from './RawJsonPluginRunModal.vue'
 import RawJsonPluginSubmitModal from './RawJsonPluginSubmitModal.vue'
 import { initLangStore } from '../../composables/useRawJsonLang.js'
-import { initPluginStore } from '../../composables/useRawJsonPlugins.js'
+import {
+  closePluginDrawer, closePluginRun, initPluginStore, showPluginDrawer, showPluginRun,
+} from '../../composables/useRawJsonPlugins.js'
+import { closePluginSubmit, showPluginSubmit } from '../../composables/useRawJsonPluginMarket.js'
 import { disposePluginDebug, initPluginDebug } from '../../composables/useRawJsonPluginDebug.js'
 import { loadSimFromStorage, disposeSimulator } from '../../composables/useRawJsonSimulator.js'
 import { loadRenderMode } from '../../composables/useRawJsonRenderMode.js'
@@ -99,13 +102,17 @@ function nudgeJsonRatio(direction) {
 function handleKeydown(e) {
   // 设置面板正在录制新组合键时，旧绑定一律让路
   if (isShortcutCapturing()) return
-  if (matchesShortcut('undo', e)) {
-    e.preventDefault(); undo()
-    return
-  }
-  if (matchesShortcut('redo', e)) {
-    e.preventDefault(); redo()
-    return
+  // 插件浮层打开时撤销/重做会让运行目标失效，也会抢走浮层输入框里的文本撤销
+  const pluginOverlayOpen = showPluginDrawer.value || showPluginRun.value || showPluginSubmit.value
+  if (!pluginOverlayOpen) {
+    if (matchesShortcut('undo', e)) {
+      e.preventDefault(); undo()
+      return
+    }
+    if (matchesShortcut('redo', e)) {
+      e.preventDefault(); redo()
+      return
+    }
   }
   // 编辑区里回车是换行，组合键正好用来结束编辑、收起展开的元素条
   if (inlineIdx.value !== null && matchesShortcut('finish-edit', e)) {
@@ -243,6 +250,9 @@ onBeforeUnmount(() => {
   stopObfuscateTimer()
   disposeSimulator()
   disposePluginDebug()
+  closePluginDrawer()
+  closePluginRun()
+  closePluginSubmit()
 })
 </script>
 

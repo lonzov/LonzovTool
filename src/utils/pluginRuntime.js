@@ -15,8 +15,10 @@ export const PLUGIN_MAX_DISPLAY_MARKDOWN = 20000
 export const PLUGIN_MAX_OUTPUT_CHARS = 100000
 export const PLUGIN_MAX_RESULT_BYTES = 1024 * 1024
 export const PLUGIN_TAGS_MAX = 6
-export const PLUGIN_TAG_MAX_LENGTH = 20
+export const PLUGIN_TAG_MAX_LENGTH = 7
 export const PLUGIN_CHANGELOG_MAX_BYTES = 5 * 1024
+/** 单次运行的 storage 写上限：set 与 remove 都计入 */
+export const PLUGIN_STORAGE_MAX_WRITES = 100
 
 /** 开源声明档位：从封闭到开放，只作为清单字段，不生成额外声明文件 */
 export const PLUGIN_LICENSES = [
@@ -498,7 +500,7 @@ const revokeUrl = URL.revokeObjectURL.bind(URL)
 const MAX_RESULT_BYTES = ${PLUGIN_MAX_RESULT_BYTES}
 const MAX_ERROR_CHARS = ${MAX_ERROR_CHARS}
 const STORAGE_MAX_BYTES = 32 * 1024
-const STORAGE_MAX_WRITES = 100
+const STORAGE_MAX_WRITES = ${PLUGIN_STORAGE_MAX_WRITES}
 const STORAGE_KEY_RE = /^[A-Za-z_][\\w.-]{0,31}$/
 const STORAGE_RESERVED = new Set(['__proto__', 'prototype', 'constructor'])
 
@@ -552,8 +554,9 @@ self.onmessage = async (event) => {
       },
       remove(key) {
         const safeKey = storageKey(key)
+        if (writes.length >= STORAGE_MAX_WRITES) throw new Error('storage 写入次数过多')
         delete values[safeKey]
-        if (writes.length < STORAGE_MAX_WRITES) writes.push({ op: 'remove', key: safeKey })
+        writes.push({ op: 'remove', key: safeKey })
       },
     }
     url = createUrl(new Blob([String(source ?? '')], { type: 'text/javascript' }))
@@ -570,7 +573,7 @@ self.onmessage = async (event) => {
     if (encodeBytes(serialized).length > MAX_RESULT_BYTES) {
       throw new Error('插件返回值超过 1 MB')
     }
-    post({ ok: true, result: parse(serialized), storageWrites: writes.slice(0, STORAGE_MAX_WRITES) })
+    post({ ok: true, result: parse(serialized), storageWrites: writes })
   } catch (error) {
     post({ ok: false, error: describeError(error) })
   } finally {

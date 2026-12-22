@@ -56,10 +56,10 @@ const licenseLabel = computed(() => PLUGIN_LICENSE_MAP[props.plugin.license]?.la
 
 /**
  * 图标可能来自市场/本地存储，渲染前过滤：
- * 只放行 base64 位图 data URL 与 https 外链，其余（javascript:、svg、text/html、超长）一律降级为占位图标。
+ * 只放行 base64 位图 data URL（png/jpeg/webp），其余（https 外链、javascript:、svg、text/html、超长）
+ * 一律降级为占位图标；市场与本地安装的图标在落库前已收紧为受控内联位图。
  */
 const ICON_DATA_URL_RE = /^data:image\/(?:png|jpe?g|webp);base64,/i
-const SAFE_ICON_URL_RE = /^https:\/\/[^\s"'<>\\]+$/i
 const ICON_MAX_DATA_URL_LENGTH = 96 * 1024
 
 const safeIcon = computed(() => {
@@ -67,7 +67,6 @@ const safeIcon = computed(() => {
   if (typeof raw !== 'string') return ''
   const icon = raw.trim()
   if (!icon || icon.length > ICON_MAX_DATA_URL_LENGTH) return ''
-  if (SAFE_ICON_URL_RE.test(icon)) return icon
   const match = ICON_DATA_URL_RE.exec(icon)
   if (!match) return ''
   const base64 = icon.slice(match[0].length)

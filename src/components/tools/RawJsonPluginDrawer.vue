@@ -19,8 +19,9 @@ import { useMobileSheet } from '../../composables/useMobileSheet.js'
 import { compareVersions } from '../../utils/pluginRuntime.js'
 import { buildPluginZip, downloadBlob } from '../../utils/pluginZip.js'
 import {
-  pluginList, pluginTab, pluginDraft, pluginImportError, pluginInstalling, showPluginDrawer,
-  pluginStorageFallback, clearPluginDraft, closePluginDrawer, getPluginSource,
+  pluginList, pluginLoadError, pluginLoaded, pluginLoading, pluginTab, pluginDraft, pluginImportError,
+  pluginInstalling, showPluginDrawer, pluginStorageFallback, clearPluginDraft, closePluginDrawer,
+  getPluginSource,
   initPluginStore, installPlugin, isLocalUid, isMarketInstalledPlugin, localUid, openPluginRun,
   pluginUid, setPluginDraftFromFile, setPluginEnabled, uninstallPlugin,
 } from '../../composables/useRawJsonPlugins.js'
@@ -50,6 +51,16 @@ const installingId = ref('')
 const checkingUpdates = ref(false)
 const debugExpanded = ref(false)
 let dragDepth = 0
+
+const INSTALLED_SKELETON_COUNT = 4
+const installedTabLabel = computed(() => (
+  pluginLoaded.value || pluginList.value.length ? `已安装（${pluginList.value.length}）` : '已安装'
+))
+const installedCountLabel = computed(() => {
+  if (pluginLoading.value && !pluginList.value.length) return '正在加载…'
+  if (pluginList.value.length) return `共 ${pluginList.value.length} 个插件`
+  return pluginLoaded.value ? '尚未安装插件' : ''
+})
 
 const debugStatusLabel = computed(() => {
   const status = debugBinding.value?.status
@@ -222,6 +233,10 @@ function onShowChange(visible) {
   }
   // 打开时顺手刷一次市场：已安装卡片的新版本提示与发现页共用同一份数据
   fetchMarket().catch(() => {})
+}
+
+function retryLoadPlugins() {
+  initPluginStore().catch(() => {})
 }
 
 // 程序化打开抽屉不会触发 update:show，这里补拉一次市场；每次打开都按版本号校验是否需要回源
@@ -532,14 +547,14 @@ async function submitPlugin(plugin) {
                 {{ marketLoading ? '正在加载…' : `${marketCount} 个已上架插件` }}
               </span>
               <AppButton
-                variant="text"
+                variant="outline"
                 size="xs"
                 :icon="ArrowClockwise24Regular"
+                icon-only
+                label="刷新"
                 :loading="marketLoading"
                 @click="refreshMarket"
-              >
-                刷新
-              </AppButton>
+              />
             </div>
 
             <div class="plugin-filters">
@@ -810,12 +825,10 @@ async function submitPlugin(plugin) {
           </div>
         </NTabPane>
 
-        <NTabPane name="installed" :tab="`已安装（${pluginList.length}）`">
+        <NTabPane name="installed" :tab="installedTabLabel">
           <div class="plugin-section">
             <div class="plugin-tab-head">
-              <span class="plugin-tab-count">
-                {{ pluginList.length ? `共 ${pluginList.length} 个插件` : '尚未安装插件' }}
-              </span>
+              <span class="plugin-tab-count">{{ installedCountLabel }}</span>
               <AppButton
                 variant="text"
                 size="xs"
@@ -827,7 +840,47 @@ async function submitPlugin(plugin) {
               </AppButton>
             </div>
 
-            <div v-if="!pluginList.length" class="plugin-empty">
+            <p v-if="pluginLoadError && pluginList.length" class="plugin-note plugin-note--error" role="status">
+              {{ pluginLoadError }}，当前显示上次加载结果。
+              <button type="button" class="plugin-link" @click="retryLoadPlugins">重试</button>
+            </p>
+
+            <div
+              v-if="!pluginList.length && !pluginLoadError && (!pluginLoaded || pluginLoading)"
+              class="plugin-grid"
+              aria-busy="true"
+              aria-label="正在加载已安装插件"
+            >
+              <article v-for="n in INSTALLED_SKELETON_COUNT" :key="n" class="plugin-skeleton" aria-hidden="true">
+                <div class="plugin-skeleton-head">
+                  <NSkeleton width="34px" height="34px" :style="{ borderRadius: 'var(--radius-md)' }" />
+                  <div class="plugin-skeleton-ident">
+                    <NSkeleton text width="62%" />
+                    <NSkeleton text width="84%" />
+                  </div>
+                  <NSkeleton width="25px" height="25px" :style="{ borderRadius: 'var(--radius-sm)' }" />
+                </div>
+                <div class="plugin-skeleton-desc">
+                  <NSkeleton text width="92%" />
+                </div>
+                <div class="plugin-skeleton-tags">
+                  <NSkeleton text width="52px" />
+                  <NSkeleton text width="42px" />
+                  <NSkeleton text width="48px" />
+                </div>
+              </article>
+            </div>
+
+            <div v-else-if="pluginLoadError && !pluginList.length" class="plugin-empty" role="alert">
+              <span class="plugin-empty-icon plugin-empty-icon--error">
+                <NIcon :component="ErrorCircle16Regular" :size="22" />
+              </span>
+              <p class="plugin-empty-title">无法读取已安装插件</p>
+              <p class="plugin-empty-desc">{{ pluginLoadError }}，请重试。</p>
+              <AppButton variant="outline" size="sm" @click="retryLoadPlugins">重试</AppButton>
+            </div>
+
+            <div v-else-if="!pluginList.length" class="plugin-empty">
               <span class="plugin-empty-icon">
                 <NIcon :component="ArrowImport24Regular" :size="22" />
               </span>
@@ -1284,6 +1337,10 @@ async function submitPlugin(plugin) {
   color: var(--muted-foreground);
   transition: background-color 0.4s ease, color 0.4s ease;
 }
+.plugin-empty-icon--error {
+  color: var(--destructive);
+  background: color-mix(in srgb, var(--destructive) 12%, transparent);
+}
 .plugin-empty-title { margin: 0; font-size: 14px; font-weight: 600; color: var(--foreground); transition: color 0.4s ease; }
 .plugin-empty-desc {
   margin: 0 0 6px;
@@ -1295,4 +1352,6 @@ async function submitPlugin(plugin) {
 }
 
 .plugin-note { margin: 0; font-size: 12px; line-height: 1.5; color: var(--muted-foreground); transition: color 0.4s ease; }
+.plugin-note--error { color: var(--destructive); }
+.plugin-note--error .plugin-link { color: var(--destructive); }
 </style>

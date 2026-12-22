@@ -6,14 +6,14 @@
  *   plugins:v2-<uid 长度>-<uid>-<字段id>
  * uid 是已安装插件的统一身份：本地导入为 local:<插件id>，市场安装为 <作者uid>/<插件id>。
  * 长度前缀消除分隔符歧义：插件 id 前缀构成关系（a 与 a-b）不会串号。
+ * 单次运行最多写入 100 次（set 与 remove 都计入）由插件运行时约束；读取时按 uid 取全部键。
  */
 
-import { normalizeCheckboxSelection } from './pluginRuntime.js'
+import { normalizeCheckboxSelection, PLUGIN_STORAGE_MAX_WRITES } from './pluginRuntime.js'
 
 export const PLUGIN_STORAGE_PREFIX = 'plugins-'
 const PLUGIN_STORAGE_V2_PREFIX = `${PLUGIN_STORAGE_PREFIX}v2-`
 export const PLUGIN_STORAGE_MAX_VALUE_BYTES = 32 * 1024
-export const PLUGIN_STORAGE_MAX_KEYS = 100
 const STORAGE_KEY_RE = /^[A-Za-z_][\w.-]{0,31}$/
 const RESERVED_STORAGE_KEYS = new Set(['__proto__', 'prototype', 'constructor'])
 const UID_LENGTH_RE = /^\d{1,4}$/
@@ -89,24 +89,21 @@ function normalizeFieldValue(field, value) {
   return typeof value === 'string' ? value : undefined
 }
 
-/** 读取某个插件可用的全部持久化值（供 input.storage 快照） */
+/** 读取某个插件可用的全部持久化值（供 input.storage 快照）；写入次数由运行上限约束，读取不截断 */
 export function loadPluginStorage(uid) {
   if (!available() || !uid) return {}
   const normalizedUid = String(uid)
   const current = Object.create(null)
-  let count = 0
   try {
     for (let index = 0; index < localStorage.length; index++) {
       const storedKey = localStorage.key(index)
       if (!storedKey) continue
       if (!storedKey.startsWith(PLUGIN_STORAGE_V2_PREFIX)) continue
-      if (count >= PLUGIN_STORAGE_MAX_KEYS) break
       const parsed = splitStoredKey(storedKey)
       if (parsed) {
         if (parsed.uid !== normalizedUid) continue
         try {
           current[parsed.key] = JSON.parse(localStorage.getItem(storedKey))
-          count++
         } catch {
           // 损坏的值不影响其它字段
         }
@@ -154,12 +151,12 @@ export function persistFieldOptions(plugin, options) {
 }
 
 /**
- * 应用插件通过 input.storage 提交的写入。返回值只用于宿主忽略错误，
- * 不把存储异常暴露给生成结果。
+ * 应用插件通过 input.storage 提交的写入。沙箱已按单次运行上限校验并抛错，
+ * 这里再按同一上限兜底，只校验键与值并忽略单条落盘失败，不把存储异常暴露给生成结果。
  */
 export function applyPluginStorageWrites(uid, writes) {
   if (!available() || !uid || !Array.isArray(writes)) return
-  for (const write of writes.slice(0, PLUGIN_STORAGE_MAX_KEYS)) {
+  for (const write of writes.slice(0, PLUGIN_STORAGE_MAX_WRITES)) {
     if (!write || !isValidKey(write.key)) continue
     const key = keyFor(uid, write.key)
     try {

@@ -15,6 +15,11 @@ const multiple = computed(() => props.field.multiple === true)
 const choiceStyle = computed(() => (
   props.field.style === 'circle' || props.field.style === 'rounded' ? props.field.style : 'check'
 ))
+/** 圆形/圆角矩形单选使用 Radio 外观，保留 radiogroup 语义；多选仍是成组开关 */
+const isRadioGroup = computed(() => !multiple.value && choiceStyle.value !== 'check')
+/** 单一 name 让浏览器原生方向键能在同组 Radio 间移动 */
+const radioGroupName = computed(() => `plugin-checkbox-${props.field.key || props.id || 'choice'}`)
+const canClearSingle = computed(() => !multiple.value && Number(props.field.min ?? 0) === 0)
 
 const selectedValues = computed(() => {
   if (!multiple.value) return []
@@ -75,15 +80,50 @@ function updateSingle(value) {
   if (!multiple.value) emit('update:modelValue', value)
 }
 
+function focusRadioInput(event) {
+  event.currentTarget?.querySelector?.('input[type="radio"]')?.focus?.({ preventScroll: true })
+}
+
 /**
  * 多选时 NRadio 不放进 NRadioGroup（那会强制单选），改为单独受控并拦截点击自行切换；
  * 单选仍交给 NRadioGroup 维持原生单选与方向键行为。
+ * 单选在 min=0 时点击已选项回到 null，与方形 checkbox 的可取消行为一致。
  */
-function onMultiRadioClick(option, event) {
-  if (!multiple.value || isDisabled(option)) return
+function onRadioClick(option, event) {
+  if (!multiple.value) {
+    if (!canClearSingle.value || !isSelected(option)) return
+    event.preventDefault()
+    event.stopPropagation()
+    emit('update:modelValue', null)
+    focusRadioInput(event)
+    return
+  }
+  if (isDisabled(option)) return
   event.preventDefault()
   event.stopPropagation()
   toggleCheck(option, !isSelected(option))
+  focusRadioInput(event)
+}
+
+/**
+ * 浏览器不会为「已选中」的 Radio 派发 Space 点击，键盘清空需要单独处理；
+ * 多选 Radio 也靠这里让 Space 成为稳定的切换键。
+ */
+function onRadioKeydown(option, event) {
+  if (event.key !== ' ' && event.key !== 'Spacebar') return
+  if (multiple.value) {
+    if (isDisabled(option)) return
+    event.preventDefault()
+    event.stopPropagation()
+    toggleCheck(option, !isSelected(option))
+    focusRadioInput(event)
+    return
+  }
+  if (!canClearSingle.value || !isSelected(option)) return
+  event.preventDefault()
+  event.stopPropagation()
+  emit('update:modelValue', null)
+  focusRadioInput(event)
 }
 </script>
 
@@ -92,7 +132,7 @@ function onMultiRadioClick(option, event) {
     :id="id"
     class="plugin-checkbox"
     :class="[`plugin-checkbox--${choiceStyle}`, { 'plugin-checkbox--invalid': invalid }]"
-    role="group"
+    :role="isRadioGroup ? 'radiogroup' : 'group'"
     :aria-label="field.label"
   >
     <!-- 对号勾选：单/多选都是 NCheckbox -->
@@ -119,7 +159,8 @@ function onMultiRadioClick(option, event) {
           :value="option.value"
           :checked="isSelected(option)"
           :disabled="isDisabled(option)"
-          @click.capture="event => onMultiRadioClick(option, event)"
+          @click.capture="event => onRadioClick(option, event)"
+          @keydown.capture="event => onRadioKeydown(option, event)"
         >
           {{ option.label }}
         </NRadio>
@@ -128,6 +169,7 @@ function onMultiRadioClick(option, event) {
     <NRadioGroup
       v-else
       :value="singleValue"
+      :name="radioGroupName"
       :class="`plugin-checkbox-options plugin-checkbox-options--${choiceStyle}`"
       @update:value="updateSingle"
     >
@@ -137,6 +179,8 @@ function onMultiRadioClick(option, event) {
         size="small"
         :value="option.value"
         :disabled="isDisabled(option)"
+        @click.capture="event => onRadioClick(option, event)"
+        @keydown.capture="event => onRadioKeydown(option, event)"
       >
         {{ option.label }}
       </NRadio>

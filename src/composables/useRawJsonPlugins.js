@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
 import { parsePluginFile } from '../utils/pluginPackage.js'
 import {
   buildDefaultOptions, compareVersions, normalizeGeneratedResult, runPlugin,
@@ -27,6 +27,7 @@ const PREFIX_META = 'meta:'
 const PREFIX_DATA = 'data:'
 const PREFIX_DEBUG = 'debug:'
 const PLUGIN_LIST_CHANNEL = 'lonzovtool-rawjson-plugins'
+const PLUGIN_RUN_TARGET_MISSING = '目标元素已不存在，请重新打开插件运行窗口'
 export const LOCAL_UID_PREFIX = 'local:'
 /** 上限防止本地存储被无限插件占满；正常使用远达不到 */
 export const MAX_INSTALLED_PLUGINS = 100
@@ -56,6 +57,10 @@ export function isMarketInstalledPlugin(plugin) {
 // ========== 状态 ==========
 export const pluginList = ref([])
 export const pluginLoading = ref(false)
+/** 最近一次读取失败的原因；成功后清空。失败时保留已有列表，避免把「读不到」显示成「没有插件」 */
+export const pluginLoadError = ref('')
+/** 是否至少成功读取过一次：加载中/失败且列表为空时，界面据此区分骨架、错误与真正的空列表 */
+export const pluginLoaded = ref(false)
 export const pluginStorageFallback = ref(false)
 
 // 插件抽屉
@@ -69,8 +74,10 @@ export const pluginInstalling = ref(false)
 // 运行弹窗
 export const showPluginRun = ref(false)
 export const pluginRunId = ref('')
-/** 运行结果的落点：数字表示替换该下标的元素，null 表示追加到末尾 */
+/** 打开运行窗口时的目标下标（用于提示与判断追加）；实际替换按 pluginRunTargetEl 的对象身份定位 */
 export const pluginRunTargetIdx = ref(null)
+/** 打开运行窗口时记录的目标元素对象：按身份定位，运行期间增删/排序后下标不再可靠 */
+export const pluginRunTargetEl = shallowRef(null)
 export const pluginRunText = ref('')
 /**
  * 草稿模式：从紧凑布局的编辑弹窗进入时，文本结果先填回表单而不是直接写元素条，
@@ -85,6 +92,8 @@ export const enabledPlugins = computed(() => pluginList.value.filter(plugin => p
 let _store = null
 let _storePromise = null
 let _lf = null
+let storeLoadToken = 0
+let draftRequestToken = 0
 
 function getStore() {
   // vite-ssg 预渲染跑在 jsdom 里，typeof window 判断不可靠
@@ -150,27 +159,48 @@ function broadcastPluginListChange() {
 }
 
 function watchPluginListChanges() {
-  const channel = getListChannel()
-  if (!channel || listListenerAttached) return
-  listListenerAttached = true
-  channel.addEventListener('message', event => {
-    if (event.data?.type === 'changed') initPluginStore()
-  })
+  try {
+    const channel = getListChannel()
+    if (!channel || listListenerAttached) return
+    listListenerAttached = true
+    channel.addEventListener('message', event => {
+      if (event.data?.type === 'changed') initPluginStore()
+    })
+  } catch { /* 浏览器不支持时忽略 */ }
 }
 
 // ========== 生命周期 ==========
 export async function initPluginStore() {
   if (import.meta.env.SSR) return
+  const token = ++storeLoadToken
   pluginLoading.value = true
+  pluginLoadError.value = ''
+  watchPluginListChanges()
   try {
     const store = await getStore()
-    if (!store) return
-    pluginList.value = (await loadMetas(store))
-      .sort((a, b) => (b.installedAt || 0) - (a.installedAt || 0))
-    watchPluginListChanges()
-  } catch { /* 读取失败按「未安装任何插件」处理 */ } finally {
-    pluginLoading.value = false
+    if (!store) throw new Error('当前环境不支持读取插件列表')
+    const metas = await loadMetas(store)
+    if (token !== storeLoadToken) return
+    pluginList.value = metas.sort((a, b) => (b.installedAt || 0) - (a.installedAt || 0))
+    pluginLoaded.value = true
+  } catch (error) {
+    if (token !== storeLoadToken) return
+    // 刷新失败时保留已有列表，由调用方展示错误与重试
+    // 丢掉这次创建的实例，重试时重新握手，避免一次瞬时失败把重试也锁死
+    _storePromise = null
+    _store = null
+    pluginLoadError.value = describePluginLoadError(error)
+  } finally {
+    if (token === storeLoadToken) pluginLoading.value = false
   }
+}
+
+function describePluginLoadError(error) {
+  const name = error?.name || ''
+  if (name === 'QuotaExceededError' || /quota/i.test(error?.message || '')) {
+    return '本地存储空间不足，无法读取插件列表'
+  }
+  return '读取已安装插件失败'
 }
 
 // ========== 查询 ==========
@@ -299,11 +329,15 @@ export async function setPluginEnabled(id, enabled) {
 
 // ========== 导入草稿 ==========
 export async function setPluginDraftFromFile(file) {
+  const token = ++draftRequestToken
   pluginImportError.value = ''
   try {
-    pluginDraft.value = await parsePluginFile(file)
+    const draft = await parsePluginFile(file)
+    if (token !== draftRequestToken) return null
+    pluginDraft.value = draft
     return pluginDraft.value
   } catch (error) {
+    if (token !== draftRequestToken) return null
     pluginDraft.value = null
     pluginImportError.value = error?.message || '读取插件文件失败'
     return null
@@ -311,6 +345,7 @@ export async function setPluginDraftFromFile(file) {
 }
 
 export function clearPluginDraft() {
+  draftRequestToken += 1
   pluginDraft.value = null
   pluginImportError.value = ''
 }
@@ -329,13 +364,25 @@ export function closePluginDrawer() {
 
 /**
  * 打开运行弹窗。
- * @param {{ uid?: string, targetIdx?: number|null, text?: string, draft?: boolean }} [options]
+ * @param {{ uid?: string, targetIdx?: number|null, targetEl?: object|null, text?: string,
+ *   draft?: boolean }} [options]
  */
-export function openPluginRun({ uid = '', targetIdx = null, text = '', draft = false } = {}) {
+export function openPluginRun({
+  uid = '', targetIdx = null, targetEl = null, text = '', draft = false,
+} = {}) {
   const candidate = uid ? findInstalledPlugin(uid) : null
   const requested = candidate && candidate.enabled !== false ? candidate : null
   pluginRunId.value = pluginUid(requested) || pluginUid(enabledPlugins.value[0]) || ''
-  pluginRunTargetIdx.value = targetIdx === null || targetIdx === undefined ? null : Number(targetIdx)
+  let index = targetIdx === null || targetIdx === undefined ? null : Number(targetIdx)
+  if (!Number.isInteger(index) || index < 0) index = null
+  let target = targetEl && typeof targetEl === 'object' ? targetEl : null
+  if (!target && index !== null) target = data.value[index] ?? null
+  if (index === null && target) {
+    const found = data.value.indexOf(target)
+    if (found >= 0) index = found
+  }
+  pluginRunTargetIdx.value = index
+  pluginRunTargetEl.value = target
   pluginRunText.value = String(text ?? '')
   pluginRunDraft.value = Boolean(draft)
   showPluginRun.value = true
@@ -343,6 +390,8 @@ export function openPluginRun({ uid = '', targetIdx = null, text = '', draft = f
 
 export function closePluginRun() {
   showPluginRun.value = false
+  pluginRunTargetIdx.value = null
+  pluginRunTargetEl.value = null
 }
 
 // ========== 运行 ==========
@@ -454,19 +503,26 @@ export function applyGeneration(result) {
       if (issues.length) throw new Error(`生成的元素不合法：${issues[0].msg}`)
     }
   }
-  const target = pluginRunTargetIdx.value
+  const targetEl = pluginRunTargetEl.value
+  const targetRequested = pluginRunTargetIdx.value !== null || targetEl !== null
+  let targetIndex = -1
+  if (targetRequested) {
+    if (!targetEl) throw new Error(PLUGIN_RUN_TARGET_MISSING)
+    targetIndex = data.value.indexOf(targetEl)
+    if (targetIndex < 0) throw new Error(PLUGIN_RUN_TARGET_MISSING)
+  }
   pushUndo()
   stopInlineEdit()
   let count = 1
-  if (target !== null && target >= 0 && target < data.value.length) {
+  if (targetIndex >= 0) {
     if (result.kind === 'text') {
       // 保留元素对象本身，列表的稳定 key 与展开状态才不丢
-      const element = data.value[target]
+      const element = data.value[targetIndex]
       for (const key of Object.keys(element)) delete element[key]
       element.text = result.text
       lastAddedEl.value = null
     } else {
-      data.value.splice(target, 1, ...result.elements)
+      data.value.splice(targetIndex, 1, ...result.elements)
       lastAddedEl.value = result.elements[0] ?? null
       count = result.elements.length
     }

@@ -1,4 +1,6 @@
-import { findZipEntry, readZipEntries, zipEntryBytes, zipEntryText } from './zip.js'
+import {
+  findZipEntry, findZipRelativeEntry, readZipEntries, zipEntryBytes, zipEntryText,
+} from './zip.js'
 import { normalizeManifest, PLUGIN_CHANGELOG_MAX_BYTES } from './pluginRuntime.js'
 
 /**
@@ -19,6 +21,7 @@ const MAX_MANIFEST_BYTES = PLUGIN_MAX_MANIFEST_BYTES
 const MAX_PACKAGE_BYTES = 8 * 1024 * 1024
 const MAX_ZIP_ENTRIES = 200
 const decoder = new TextDecoder('utf-8')
+const DAMAGED_ZIP_MESSAGE = '插件压缩包已损坏或格式不受支持，请重新打包后再试'
 
 function byteLength(text) {
   return new TextEncoder().encode(text).length
@@ -101,8 +104,10 @@ async function parseZipPackage(buffer, fileName) {
   if (uncompressedTotal > MAX_PACKAGE_BYTES) {
     throw new Error('压缩包解压后过大（上限 8 MB）')
   }
-  const manifestEntry = findZipEntry(entries, path => path.endsWith('manifest.json'))
+  const manifestEntry = findZipRelativeEntry(entries, 'manifest.json')
   if (!manifestEntry) throw new Error('压缩包里没有 manifest.json')
+  const slash = manifestEntry.path.lastIndexOf('/')
+  const manifestDir = slash < 0 ? '' : manifestEntry.path.slice(0, slash + 1)
   if (manifestEntry.entry.size > MAX_MANIFEST_BYTES) throw new Error('manifest.json 过大')
   let raw
   try {
@@ -112,9 +117,8 @@ async function parseZipPackage(buffer, fileName) {
   }
   const manifest = normalizeManifest(raw)
   const entryPath = manifest.entry || 'index.js'
-  // 直接命中优先；导出工具常把包内容套一层同名目录，退一步按后缀找最浅的一层
-  const directEntry = entries.get(entryPath)
-  const entry = directEntry ? { entry: directEntry } : findZipEntry(entries, path => path.endsWith(entryPath))
+  // 清单所在目录与根目录优先；导出工具常把包内容套一层同名目录，最后按目录边界找最浅的一层
+  const entry = findZipRelativeEntry(entries, entryPath, manifestDir)
   if (!entry) throw new Error(`压缩包里找不到入口文件 ${entryPath}`)
   if (entry.entry.size > MAX_ENTRY_BYTES) throw new Error('入口文件过大（上限 2 MB）')
   const source = await zipEntryText(entry.entry, MAX_ENTRY_BYTES)
@@ -127,8 +131,7 @@ async function parseZipPackage(buffer, fileName) {
 
   let changelog = ''
   if (manifest.changelog) {
-    const changelogEntry = entries.get(manifest.changelog)
-      || findZipEntry(entries, path => path.endsWith(manifest.changelog))
+    const changelogEntry = findZipRelativeEntry(entries, manifest.changelog, manifestDir)
     if (!changelogEntry) throw new Error(`清单指向的更新日志不存在：${manifest.changelog}`)
     if (changelogEntry.entry.size > PLUGIN_CHANGELOG_MAX_BYTES) {
       throw new Error('更新日志超过 5 KB，可只保留最近版本的日志')
@@ -153,10 +156,29 @@ async function parseZipPackage(buffer, fileName) {
  */
 export async function parsePluginFile(file) {
   if (!file) throw new Error('没有选择文件')
-  const buffer = await file.arrayBuffer()
-  if (!buffer.byteLength) throw new Error('文件是空的')
+  const declaredSize = Number(file.size)
+  if (Number.isFinite(declaredSize)) {
+    if (declaredSize <= 0) throw new Error('文件是空的')
+    if (declaredSize > MAX_PACKAGE_BYTES) throw new Error('插件包过大（上限 8 MB）')
+  }
+  let buffer
+  try {
+    buffer = await file.arrayBuffer()
+  } catch (error) {
+    throw new Error('读取插件文件失败，请重新选择文件', { cause: error })
+  }
+  if (!buffer?.byteLength) throw new Error('文件是空的')
   if (buffer.byteLength > MAX_PACKAGE_BYTES) throw new Error('插件包过大（上限 8 MB）')
-  if (isZip(buffer)) return parseZipPackage(buffer, file.name)
+  if (isZip(buffer)) {
+    try {
+      return await parseZipPackage(buffer, file.name)
+    } catch (error) {
+      if (error instanceof RangeError || error instanceof TypeError) {
+        throw new Error(DAMAGED_ZIP_MESSAGE, { cause: error })
+      }
+      throw error
+    }
+  }
 
   const text = decoder.decode(buffer)
   if (!text.trim()) throw new Error('文件是空的')

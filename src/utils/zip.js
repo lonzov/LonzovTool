@@ -6,8 +6,18 @@
 const SIG_EOCD = 0x06054b50
 const SIG_CENTRAL = 0x02014b50
 const SIG_LOCAL = 0x04034b50
+const DAMAGED_ARCHIVE_MESSAGE = '压缩包已损坏或格式不受支持，请重新打包后再试'
+const DAMAGED_ENTRY_MESSAGE = '压缩包内容损坏，无法解压'
 
 const decoder = new TextDecoder('utf-8')
+
+/** 截断、错位等畸形数据会让 DataView 抛 RangeError、解压流抛 TypeError，统一换成可展示的中文错误 */
+function normalizeZipError(error, message) {
+  if (error instanceof RangeError || error instanceof TypeError) {
+    return new Error(message, { cause: error })
+  }
+  return error
+}
 
 function findEndOfCentralDirectory(view) {
   // EOCD 后面可能跟着任意长度的注释，从尾部向前找签名
@@ -24,6 +34,14 @@ function findEndOfCentralDirectory(view) {
  * @returns {Map<string, { method: number, raw: Uint8Array, size: number }>}
  */
 export function readZipEntries(buffer, maxEntries = Infinity) {
+  try {
+    return readZipEntriesOrThrow(buffer, maxEntries)
+  } catch (error) {
+    throw normalizeZipError(error, DAMAGED_ARCHIVE_MESSAGE)
+  }
+}
+
+function readZipEntriesOrThrow(buffer, maxEntries) {
   const bytes = new Uint8Array(buffer)
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   const eocd = findEndOfCentralDirectory(view)
@@ -76,32 +94,36 @@ export async function zipEntryBytes(entry, maxBytes = 0) {
   }
   if (entry.method !== 8) throw new Error(`暂不支持这种压缩方式（method ${entry.method}）`)
   if (typeof DecompressionStream === 'undefined') {
-    throw new Error('当前浏览器不支持解压，请改用解压后的 .lang 文件导入')
+    throw new Error('当前浏览器不支持解压该压缩包，请解压后导入其中的文件')
   }
-  const stream = new Blob([entry.raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))
-  const reader = stream.getReader()
-  const chunks = []
-  let total = 0
   try {
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
-      total += value.byteLength
-      if (total > limit) throw new Error('压缩包条目超过大小上限')
-      chunks.push(value)
+    const stream = new Blob([entry.raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))
+    const reader = stream.getReader()
+    const chunks = []
+    let total = 0
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        total += value.byteLength
+        if (total > limit) throw new Error('压缩包条目超过大小上限')
+        chunks.push(value)
+      }
+    } finally {
+      reader.releaseLock?.()
     }
-  } finally {
-    reader.releaseLock?.()
+    if (!chunks.length) return new Uint8Array(0)
+    if (chunks.length === 1) return chunks[0]
+    const output = new Uint8Array(total)
+    let offset = 0
+    for (const chunk of chunks) {
+      output.set(chunk, offset)
+      offset += chunk.byteLength
+    }
+    return output
+  } catch (error) {
+    throw normalizeZipError(error, DAMAGED_ENTRY_MESSAGE)
   }
-  if (!chunks.length) return new Uint8Array(0)
-  if (chunks.length === 1) return chunks[0]
-  const output = new Uint8Array(total)
-  let offset = 0
-  for (const chunk of chunks) {
-    output.set(chunk, offset)
-    offset += chunk.byteLength
-  }
-  return output
 }
 
 /** 解压并解码为文本 */
@@ -115,6 +137,40 @@ export function findZipEntry(entries, matcher) {
   let hitDepth = Infinity
   for (const [path, entry] of entries) {
     if (!matcher(path.toLowerCase())) continue
+    const depth = path.split('/').length
+    if (depth < hitDepth) {
+      hit = { path, entry }
+      hitDepth = depth
+    }
+  }
+  return hit
+}
+
+/**
+ * 按相对路径精确查找条目：先看清单所在目录，再看根目录，最后才按目录边界匹配任意层级
+ * （兼容导出工具在包外多套一层目录的情况）。`evilindex.js`、`notmanifest.json` 这类
+ * 只有后缀相同的路径不会命中；路径大小写与清单不一致时按大小写不敏感兜底。
+ * @param {Map<string, object>} entries
+ * @param {string} relativePath 清单里声明的相对路径
+ * @param {string} [baseDir] 清单所在目录，以 `/` 结尾
+ */
+export function findZipRelativeEntry(entries, relativePath, baseDir = '') {
+  const target = String(relativePath ?? '').replace(/^(?:\.\/)+/, '')
+  if (!target) return null
+  const candidates = [baseDir ? `${baseDir}${target}` : '', target].filter(Boolean)
+  for (const candidate of candidates) {
+    const entry = entries.get(candidate)
+    if (entry) return { path: candidate, entry }
+    const lowerCandidate = candidate.toLowerCase()
+    for (const [path, entry] of entries) {
+      if (path.toLowerCase() === lowerCandidate) return { path, entry }
+    }
+  }
+  const suffix = `/${target.toLowerCase()}`
+  let hit = null
+  let hitDepth = Infinity
+  for (const [path, entry] of entries) {
+    if (!path.toLowerCase().endsWith(suffix)) continue
     const depth = path.split('/').length
     if (depth < hitDepth) {
       hit = { path, entry }
