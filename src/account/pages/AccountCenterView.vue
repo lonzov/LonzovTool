@@ -756,7 +756,7 @@ onMounted(async () => {
       </div>
       <div class="profile-actions">
         <AppButton
-          variant="outline"
+          variant="text"
           size="sm"
           :icon="SignOut24Regular"
           :disabled="loggingOut"
@@ -1710,22 +1710,43 @@ onMounted(async () => {
   gap: 8px;
 }
 
-@media (max-width: 560px) {
+@media (max-width: 640px) {
   .profile-card {
-    grid-template-columns: auto minmax(0, 1fr);
-    row-gap: 10px;
-    padding: 14px;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    gap: 12px;
+    padding: 20px 16px 16px;
+    text-align: center;
   }
 
-  /* 头像与名字同一行，退出按钮换行后与名字左对齐 */
+  .profile-avatar {
+    width: 64px;
+    height: 64px;
+  }
+
   .profile-main {
+    align-items: center;
+    width: 100%;
+    gap: 6px;
     min-width: 0;
   }
 
+  .profile-title-row {
+    justify-content: center;
+  }
+
+  .profile-name {
+    max-width: 100%;
+    font-size: 1.25rem;
+  }
+
+  .profile-meta {
+    justify-content: center;
+  }
+
   .profile-actions {
-    grid-column: 2;
-    justify-self: start;
-    flex-wrap: wrap;
+    grid-column: 1;
+    justify-self: center;
   }
 
   .info-label {
@@ -1754,8 +1775,6 @@ onMounted(async () => {
   }
 }
 </style>
-
-
 
 
 
