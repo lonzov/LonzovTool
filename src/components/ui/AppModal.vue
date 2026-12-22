@@ -1,5 +1,5 @@
 <script setup>
-import { h, ref, computed, toRef, onBeforeUnmount } from 'vue'
+import { h, ref, computed, toRef, onBeforeUnmount, nextTick, watch } from 'vue'
 import { NModal, NScrollbar } from 'naive-ui'
 import { useHeightTransition } from '../../composables/useHeightTransition.js'
 import AppButton from './AppButton.vue'
@@ -101,6 +101,96 @@ const animInner = ref(null)
 const scrollbarActive = ref(false)
 let scrollbarHideTimer = null
 
+// 非动画滚动弹窗：卡片只设了 max-height，内容区若不按实际剩余高度收口，标题折行或
+// 页脚多一行按钮时就会把页脚顶出卡片底部。这里实测标题栏、页脚占用的高度，把剩余
+// 空间写回 CSS 变量；只在比 CSS 兜底值更小时收紧，原本装得下的弹窗保持原滚动高度。
+// 动画弹窗由 useHeightTransition 负责同一件事。
+const scrollRef = ref(null)
+let scrollObserver = null
+let scrollMeasureFrame = 0
+let scrollMeasureTimer = 0
+
+function stopScrollMeasure() {
+  clearTimeout(scrollMeasureTimer)
+  if (scrollMeasureFrame && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(scrollMeasureFrame)
+  }
+  scrollMeasureFrame = 0
+  if (typeof window !== 'undefined') window.removeEventListener('resize', scheduleScrollMeasure)
+  scrollObserver?.disconnect()
+  scrollObserver = null
+}
+
+function measureScrollable() {
+  if (props.animated || !props.contentScrollable) return
+  const root = scrollRef.value?.$el
+  const contentEl = root?.parentElement
+  const cardEl = contentEl?.parentElement
+  if (!cardEl) return
+  const cardStyle = getComputedStyle(cardEl)
+  const maxHeight = parseFloat(cardStyle.maxHeight)
+  if (!Number.isFinite(maxHeight) || maxHeight <= 0) return
+  let occupied = 0
+  for (const child of cardEl.children) {
+    if (child !== contentEl) occupied += child.offsetHeight
+  }
+  const contentStyle = getComputedStyle(contentEl)
+  occupied +=
+    (parseFloat(cardStyle.paddingTop) || 0) +
+    (parseFloat(cardStyle.paddingBottom) || 0) +
+    (parseFloat(cardStyle.borderTopWidth) || 0) +
+    (parseFloat(cardStyle.borderBottomWidth) || 0) +
+    (parseFloat(contentStyle.paddingTop) || 0) +
+    (parseFloat(contentStyle.paddingBottom) || 0) +
+    (parseFloat(contentStyle.borderTopWidth) || 0) +
+    (parseFloat(contentStyle.borderBottomWidth) || 0)
+  // 先去掉上一轮写入的值，读到 CSS 兜底高度再取较小值，避免把原本正常的滚动区撑高
+  cardEl.style.removeProperty('--app-modal-content-max-height')
+  // NScrollbar 是多根组件，$el 可能是片段锚点而不是滚动容器本身，按类名从内容区取真实节点
+  const scrollEl = contentEl.querySelector('.app-modal-scroll')
+  const fallback = scrollEl ? parseFloat(getComputedStyle(scrollEl).maxHeight) : NaN
+  const available = Math.max(0, maxHeight - occupied)
+  const limit = Number.isFinite(fallback) ? Math.min(available, fallback) : available
+  cardEl.style.setProperty('--app-modal-content-max-height', `${limit}px`)
+}
+
+function scheduleScrollMeasure() {
+  if (scrollMeasureFrame) return
+  scrollMeasureFrame = requestAnimationFrame(() => {
+    scrollMeasureFrame = 0
+    measureScrollable()
+  })
+}
+
+function startScrollMeasure() {
+  if (typeof window === 'undefined') return
+  stopScrollMeasure()
+  measureScrollable()
+  const root = scrollRef.value?.$el
+  const contentEl = root?.parentElement
+  const cardEl = contentEl?.parentElement
+  if (!cardEl) return
+  window.addEventListener('resize', scheduleScrollMeasure)
+  if (typeof ResizeObserver !== 'undefined') {
+    scrollObserver = new ResizeObserver(scheduleScrollMeasure)
+    for (const child of cardEl.children) {
+      if (child !== contentEl) scrollObserver.observe(child)
+    }
+  }
+}
+
+watch(() => props.show, async (visible) => {
+  if (!visible) {
+    stopScrollMeasure()
+    return
+  }
+  if (props.animated || !props.contentScrollable) return
+  await nextTick()
+  clearTimeout(scrollMeasureTimer)
+  // NModal 显示后才挂载卡片 DOM，再等一拍确保能测到标题栏与页脚
+  scrollMeasureTimer = setTimeout(startScrollMeasure, 0)
+}, { immediate: true })
+
 function handleModalScroll() {
   scrollbarActive.value = true
   if (scrollbarHideTimer) clearTimeout(scrollbarHideTimer)
@@ -112,6 +202,7 @@ function handleModalScroll() {
 
 onBeforeUnmount(() => {
   if (scrollbarHideTimer) clearTimeout(scrollbarHideTimer)
+  stopScrollMeasure()
 })
 useHeightTransition({ show: toRef(props, 'show'), inner: animInner, wrap: animWrap })
 
@@ -172,6 +263,7 @@ const modalStyle = computed(() => ({
     <div v-if="animated" ref="animWrap" class="app-modal-anim">
       <div ref="animInner">
         <NScrollbar
+          ref="scrollRef"
           v-if="contentScrollable"
           class="app-modal-scroll"
           :class="{ 'app-modal-scroll--active': scrollbarActive }"
@@ -184,6 +276,7 @@ const modalStyle = computed(() => ({
       </div>
     </div>
     <NScrollbar
+      ref="scrollRef"
       v-else-if="contentScrollable"
       class="app-modal-scroll"
       :class="{ 'app-modal-scroll--active': scrollbarActive }"
@@ -325,6 +418,7 @@ const modalStyle = computed(() => ({
   display: flex;
   align-items: center;
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 10px;
   padding-top: 8px;
 }
