@@ -12,10 +12,12 @@ import {
 } from '@vicons/fluent'
 import AppButton from '../ui/AppButton.vue'
 import RawJsonPluginCard from './RawJsonPluginCard.vue'
+import RawJsonPluginBetaModal from './RawJsonPluginBetaModal.vue'
 import RawJsonPluginChangelogModal from './RawJsonPluginChangelogModal.vue'
 import RawJsonPluginDetailModal from './RawJsonPluginDetailModal.vue'
 import RawJsonPluginInstallModal from './RawJsonPluginInstallModal.vue'
 import { confirmDialog } from '../../composables/useConfirm.js'
+import { useFeedbackDrawer } from '../../composables/useFeedbackDrawer.js'
 import { useMobileSheet } from '../../composables/useMobileSheet.js'
 import { compareVersions } from '../../utils/pluginRuntime.js'
 import { buildPluginZip, downloadBlob } from '../../utils/pluginZip.js'
@@ -47,6 +49,7 @@ const props = defineProps({
 })
 
 const message = useMessage()
+const { openFeedbackDrawer } = useFeedbackDrawer()
 const fileInput = ref(null)
 const dragActive = ref(false)
 const installingId = ref('')
@@ -54,7 +57,27 @@ const checkingUpdates = ref(false)
 const debugExpanded = ref(false)
 const installTarget = ref(null)
 const showInstallModal = ref(false)
+const showPluginBetaNotice = ref(false)
+const BETA_NOTICE_KEY = 'lonzovtool-plugin-beta-notice'
 let dragDepth = 0
+
+function hasSeenPluginBetaNotice() {
+  if (import.meta.env.SSR) return true
+  try {
+    return localStorage.getItem(BETA_NOTICE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function markPluginBetaNoticeSeen() {
+  if (import.meta.env.SSR) return
+  try {
+    localStorage.setItem(BETA_NOTICE_KEY, '1')
+  } catch {
+    // 存储不可用时无法持久化已读标记，下次打开会重新提示
+  }
+}
 
 const INSTALLED_SKELETON_COUNT = 4
 const installedTabLabel = computed(() => (
@@ -247,11 +270,27 @@ function retryLoadPlugins() {
 watch(showPluginDrawer, (visible) => {
   if (visible) {
     fetchMarket().catch(() => {})
+    if (!hasSeenPluginBetaNotice()) showPluginBetaNotice.value = true
     return
+  }
+  if (showPluginBetaNotice.value) {
+    showPluginBetaNotice.value = false
+    markPluginBetaNoticeSeen()
   }
   cancelSearchTimer()
   closeDetail()
 })
+
+function onPluginBetaShowChange(visible) {
+  showPluginBetaNotice.value = visible
+  if (!visible) markPluginBetaNoticeSeen()
+}
+
+function onPluginBetaFeedback() {
+  showPluginBetaNotice.value = false
+  markPluginBetaNoticeSeen()
+  openFeedbackDrawer()
+}
 
 watch(pluginTab, (tab) => {
   if (tab === 'discover') fetchMarket().catch(() => {})
@@ -564,7 +603,7 @@ async function submitPlugin(plugin) {
     :style="sheetStyle"
     @update:show="onShowChange"
   >
-    <NDrawerContent :native-scrollbar="false" closable title="插件" :header-style="sheetHeaderStyle">
+    <NDrawerContent :native-scrollbar="false" closable title="插件 (beta)" :header-style="sheetHeaderStyle">
       <NTabs v-model:value="pluginTab" type="line" animated class="plugin-tabs">
         <NTabPane name="discover" tab="发现">
           <div class="plugin-section">
@@ -971,6 +1010,12 @@ async function submitPlugin(plugin) {
     :plugin="installTarget"
     @update:show="onInstallModalShow"
     @confirm="onInstallConfirm"
+  />
+
+  <RawJsonPluginBetaModal
+    :show="showPluginBetaNotice"
+    @update:show="onPluginBetaShowChange"
+    @feedback="onPluginBetaFeedback"
   />
 </template>
 

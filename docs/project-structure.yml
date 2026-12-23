@@ -78,12 +78,13 @@ src:
       RawJsonColorModal.vue: T显编辑器：颜色参考表弹窗
       RawJsonLangModal.vue: T显编辑器：语言包管理弹窗（导入/切换/重命名/删除）
       RawJsonSimulatorModal.vue: T显编辑器：预览模拟器弹窗（玩家名/缺失分值/标签/记分板）
-      RawJsonPluginDrawer.vue: T显编辑器：插件抽屉（发现/导入/已安装三页，搜索与分类/标签级联筛选、导入文档入口、导入页高级配置本地调试、安装前作者信任提示、更新日志与详情弹窗、已安装导出 ZIP）
+      RawJsonPluginDrawer.vue: T显编辑器：插件抽屉（标题带 beta，发现/导入/已安装三页，搜索与分类/标签级联筛选、首次打开测试版提示、导入文档入口、导入页高级配置本地调试、安装前作者信任提示、更新日志与详情弹窗、已安装导出 ZIP）
       RawJsonPluginCard.vue: T显编辑器：插件卡片（图标/名称/作者版本体积下载量/开源声明/说明/运行或安装/本地导入与调试标记/更新日志/启用开关/更多菜单），更多菜单含查看详情，市场安装与已安装运行均为右上角操作图标按钮，已安装菜单带操作图标，信任作者的昵称带绿色下划线
       RawJsonPluginRunModal.vue: T显编辑器：插件生成弹窗（按清单渲染参数表单 + 实时预览 + 写入元素）
       RawJsonPluginCheckboxField.vue: T显编辑器：插件选择控件（对号勾选/圆形/圆角矩形三种样式，单选/多选、互斥项与数量限制）
       RawJsonPluginSubmitModal.vue: T显编辑器：提交到市场弹窗（登录判定与等级配额提示、清单预填、图标压缩、提交审核）
       RawJsonPluginInstallModal.vue: T显编辑器：市场插件安装前确认弹窗，Markdown warning 风险提示 + 作者/作者 UID/下载量/版本/体积，提供安装与信任此作者
+      RawJsonPluginBetaModal.vue: T显编辑器：插件系统测试版首次打开提示，说明测试阶段并引导前往侧边栏建议反馈，已读标记持久化
       RawJsonPluginChangelogModal.vue: T显编辑器：插件更新日志弹窗（单独拉取并禁用原始 HTML 渲染 Markdown，不加载外链图片）
       RawJsonPluginDetailModal.vue: T显编辑器：插件详情弹窗，展示详细说明/作者/版本/标签/开源声明等，信任作者时显示徽标并可取消信任
       ui:
