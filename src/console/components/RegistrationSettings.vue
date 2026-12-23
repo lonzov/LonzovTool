@@ -174,7 +174,7 @@ onBeforeUnmount(() => {
   <AppModal
     v-model:show="domainsOpen"
     title="邮箱白名单"
-    description="带 + 的邮箱别名不能注册。"
+    description="带 + 的邮箱别名、Gmail 点号别名不能注册。"
     :auto-focus="false"
     content-scrollable
   >

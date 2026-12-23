@@ -619,6 +619,9 @@ const registerEmailError = computed(() => {
   if (allowedDomains.value.length && !allowedDomains.value.includes(domain)) {
     return `不支持 ${domain} 邮箱`
   }
+  if ((domain === 'gmail.com' || domain === 'googlemail.com') && local.includes('.')) {
+    return 'Gmail 地址不区分点号，请去掉点号后再填写'
+  }
   return ''
 })
 
@@ -626,7 +629,7 @@ const EMAIL_CHECK_ERROR_TEXT = {
   email_taken: '该邮箱已注册，可直接登录或找回密码',
   email_unverified: '该邮箱已注册但尚未激活，请去登录完成激活',
   email_domain_not_allowed: '该邮箱域名暂不支持注册',
-  email_alias_not_allowed: '不支持邮箱别名，请填写不带 + 的主邮箱地址',
+  email_alias_not_allowed: '不支持邮箱别名：请填不带 + 的主邮箱，Gmail 请去掉点号',
 }
 
 const INVITE_CHECK_ERROR_TEXT = {
@@ -766,7 +769,7 @@ const canResendRegisterCode = computed(
 
 const REGISTER_ERROR_TEXT = {
   email_domain_not_allowed: '该邮箱域名暂不支持注册',
-  email_alias_not_allowed: '不支持邮箱别名，请填写不带 + 的主邮箱地址',
+  email_alias_not_allowed: '不支持邮箱别名：请填不带 + 的主邮箱，Gmail 请去掉点号',
   email_taken: '该邮箱已注册，可直接登录或找回密码',
   email_unverified: '该邮箱已注册但尚未激活，请先登录完成激活',
   invite_required: '本次注册需要邀请码',
