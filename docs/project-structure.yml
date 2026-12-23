@@ -162,7 +162,7 @@ src:
     pages/ConsoleElevate.vue: 控制台入口的提权页，会话有效但提权过期时只确认身份，未登录才回登录页
     pages/ConsoleInvites.vue: 邀请码管理页，新建（次数/有效期）、停用、复制码与注册链接、按码查看注册账号
     pages/ConsoleStats.vue: 运营统计页，按权限分块展示注册/激活与活跃趋势、等级分布、邀请码渠道与三类内容审核趋势（ECharts 按需加载）
-    pages/ConsoleMembers.vue: 访客账号页，搜索与按邀请码过滤、停用/启用、下线全部设备、重置验证，行内标记封禁状态并可管理能力封禁
+    pages/ConsoleMembers.vue: 访客账号页，搜索与按邀请码过滤、停用/启用、下线全部设备、重置验证、将访客提升为授权账号，行内标记封禁状态并可管理能力封禁
     pages/ConsoleSystem.vue: 系统设置页，向全站侧边栏下半区注册设置目录与“返回控制台”入口
     pages/ConsoleSystemSettings.vue: 系统设置页，飞书告警、待办通知、访问统计与注册设置
     pages/ConsoleSystemAssets.vue: 系统设置图片资产页，孤儿图片预览与手动清理

@@ -1,7 +1,18 @@
 <script setup>
 import { computed, h, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { NAvatar, NDropdown, NForm, NFormItem, NIcon, NInput, NTag, useMessage } from 'naive-ui'
+import {
+  NAvatar,
+  NCheckbox,
+  NCheckboxGroup,
+  NDropdown,
+  NForm,
+  NFormItem,
+  NIcon,
+  NInput,
+  NTag,
+  useMessage,
+} from 'naive-ui'
 import { createAvatar } from '@dicebear/core'
 import { identicon } from '@dicebear/collection'
 import {
@@ -12,6 +23,7 @@ import {
   Eye24Regular,
   Key24Regular,
   LockClosed24Regular,
+  PersonAdd24Regular,
   PlugDisconnected24Regular,
   Prohibited24Regular,
   Search16Regular,
@@ -25,6 +37,7 @@ import ConsoleSkeleton from '../components/ConsoleSkeleton.vue'
 import { confirmDialog } from '../../composables/useConfirm.js'
 import { submitOnEnter } from '../../utils/enterSubmit.js'
 import { consoleFetch } from '../consoleRequest.js'
+import { useConsoleAuth } from '../consoleAuth.js'
 import { checkPasswordLength, checkPasswordRemote } from '../passwordStrength.js'
 import { useSensitiveTrust } from '../useSensitiveTrust.js'
 
@@ -32,8 +45,11 @@ const route = useRoute()
 const router = useRouter()
 const message = useMessage()
 const { ensureTrust, ensureReceipt } = useSensitiveTrust()
+const { permissions } = useConsoleAuth()
 
 const MEMBERS_URL = '/api/v1/console/members'
+const ACCOUNTS_URL = '/api/v1/console/accounts'
+const CATALOG_URL = '/api/v1/console/accounts/roles'
 const PAGE_SIZE = 50
 const searchInputTheme = { paddingMedium: '0 4px 0 12px' }
 
@@ -56,6 +72,27 @@ const banTarget = ref({ uid: 0, label: '' })
 const reset = ref({ show: false, uid: 0, email: '', password: '', saving: false })
 const resetSubmitted = ref(false)
 const resetServerCheck = ref({ status: '', message: '' })
+const promote = ref({
+  show: false,
+  uid: 0,
+  email: '',
+  displayName: '',
+  disabled: false,
+  roles: [],
+  grants: [],
+  loading: false,
+  saving: false,
+  error: '',
+})
+const catalog = ref({ roles: [], permissions: [] })
+const canPromote = computed(() =>
+  (permissions.value || []).some(
+    (item) => item.codename === 'accounts.manage' || item.codename === '*',
+  ),
+)
+const grantableRoles = computed(() =>
+  catalog.value.roles.filter((role) => role.grantable !== false),
+)
 const hasFilter = computed(() => !!appliedKeyword.value || !!inviteId.value)
 const avatars = computed(() => new Map(rows.value.map(({ uid }) => [uid, avatarFor(uid)])))
 
@@ -92,6 +129,58 @@ function formatTime(timestamp) {
   return new Date(value * 1000).toLocaleString('zh-CN', {
     year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
   })
+}
+
+function grantMeta(codename) {
+  return (
+    catalog.value.permissions.find((permission) => permission.codename === codename) || {
+      codename,
+      label: codename,
+      scoped: false,
+    }
+  )
+}
+
+function scopePlaceholder(codename) {
+  if (codename === 'downloads.write') return '下载页 slug，留空表示全部，多个用逗号分隔'
+  return '卡片分类 ID 或唯一分类名；重名分类必须填 ID，留空表示全部'
+}
+
+/* 单点授权按权限点一行：勾上即授予，只有支持范围的权限点才显示范围输入框。
+   同一权限点的多个范围用逗号分隔，提交时拆成多条授权。 */
+function grantRowsOf(grants) {
+  return catalog.value.permissions.map((permission) => {
+    const scopes = [
+      ...new Set(
+        grants
+          .filter((grant) => grant.codename === permission.codename)
+          .map((grant) => grant.scope)
+          .filter(Boolean),
+      ),
+    ]
+    return {
+      codename: permission.codename,
+      checked: grants.some((grant) => grant.codename === permission.codename),
+      scope: permission.scoped ? scopes.join(', ') : '',
+    }
+  })
+}
+
+function collectPromoteGrants() {
+  const grants = []
+  for (const row of promote.value.grants) {
+    if (!row.checked) continue
+    const scopes = row.scope
+      .split(/[,，\s]+/)
+      .map((scope) => scope.trim())
+      .filter(Boolean)
+    if (!scopes.length) {
+      grants.push({ codename: row.codename, scope: '' })
+      continue
+    }
+    for (const scope of new Set(scopes)) grants.push({ codename: row.codename, scope })
+  }
+  return grants
 }
 
 function avatarFor(uid) {
@@ -195,6 +284,16 @@ function actionOptions(item) {
   const busy = !!busyUid.value
   return [
     { label: '查看详情', key: 'details', icon: menuIcon(Eye24Regular) },
+    ...(canPromote.value
+      ? [
+          {
+            label: '提升为授权账号',
+            key: 'promote',
+            disabled: busy,
+            icon: menuIcon(PersonAdd24Regular),
+          },
+        ]
+      : []),
     { label: '下线全部设备', key: 'revoke', disabled: item.disabled || busy, icon: menuIcon(PlugDisconnected24Regular) },
     { type: 'divider', key: 'divider-reset' },
     {
@@ -226,6 +325,10 @@ async function runAction(key, item) {
   }
   if (key === 'ban') {
     openBans(item)
+    return
+  }
+  if (key === 'promote') {
+    openPromote(item)
     return
   }
   if (busyUid.value) return
@@ -277,6 +380,68 @@ function openResetPassword(item) {
   resetSubmitted.value = false
   resetServerCheck.value = { status: '', message: '' }
   reset.value = { show: true, uid: item.uid, email: item.email, password: '', saving: false }
+}
+
+async function openPromote(item) {
+  if (!canPromote.value || busyUid.value) return
+  promote.value = {
+    show: true,
+    uid: item.uid,
+    email: item.email,
+    displayName: item.display_name || item.email,
+    disabled: !!item.disabled,
+    roles: [],
+    grants: [],
+    loading: true,
+    saving: false,
+    error: '',
+  }
+  catalog.value = { roles: [], permissions: [] }
+  try {
+    const payload = await consoleFetch(CATALOG_URL)
+    catalog.value = {
+      roles: Array.isArray(payload?.roles) ? payload.roles : [],
+      permissions: Array.isArray(payload?.permissions) ? payload.permissions : [],
+    }
+    promote.value.grants = grantRowsOf([])
+  } catch (e) {
+    if (gotUnauthorized(e)) {
+      promote.value.show = false
+      return
+    }
+    promote.value.error = e?.message || '读取角色与权限目录失败，请稍后重试'
+  } finally {
+    promote.value.loading = false
+  }
+}
+
+async function submitPromote() {
+  if (promote.value.saving || promote.value.loading) return
+  promote.value.error = ''
+  const roles = [...promote.value.roles]
+  const grants = collectPromoteGrants()
+  if (!roles.length && !grants.length) {
+    promote.value.error = '至少分配一个角色或权限点，否则该账号仍然只是访客'
+    return
+  }
+  if (!(await ensureTrust())) return
+
+  promote.value.saving = true
+  try {
+    const email = promote.value.email
+    await consoleFetch(`${ACCOUNTS_URL}/${promote.value.uid}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ roles, grants }),
+    })
+    promote.value.show = false
+    message.success(`已将 ${email} 提升为授权账号，对方需重新登录`)
+    await load()
+  } catch (e) {
+    if (gotUnauthorized(e)) return
+    promote.value.error = e?.message || '提升失败，请稍后重试'
+  } finally {
+    promote.value.saving = false
+  }
 }
 
 async function submitResetPassword() {
@@ -532,6 +697,71 @@ onMounted(() => load())
       </NFormItem>
     </NForm>
   </AppModal>
+
+  <AppModal
+    v-model:show="promote.show"
+    title="提升为授权账号"
+    :max-width="580"
+    :auto-focus="false"
+    :actions="[
+      { text: '取消', variant: 'outline', onClick: () => (promote.show = false) },
+      {
+        text: promote.saving ? '提升中…' : '确认提升',
+        variant: 'fill',
+        disabled: promote.saving || promote.loading || !catalog.roles.length,
+        onClick: submitPromote,
+      },
+    ]"
+    content-scrollable
+  >
+    <NForm label-placement="top" @keydown.enter="submitOnEnter($event, submitPromote)">
+      <p class="form-note">
+        将 <span class="mono">{{ promote.email }}</span>（UID {{ promote.uid }}）提升为授权账号：
+        账号、UID、密码与访客历史不变，不需要设置一次性密码；提升后旧会话失效，对方需重新登录。
+        若尚未开启邮件两步验证，将自动开启。
+      </p>
+      <p v-if="promote.disabled" class="promote-warning">
+        该访客账号当前已停用；提升后仍需在账号管理中启用才能登录。
+      </p>
+      <p v-if="promote.loading" class="form-note">正在读取角色与权限…</p>
+      <template v-else-if="catalog.roles.length">
+        <NFormItem label="角色">
+          <NCheckboxGroup v-model:value="promote.roles" class="role-group">
+            <NCheckbox
+              v-for="role in grantableRoles"
+              :key="role.key"
+              :value="role.key"
+              class="role-option"
+            >
+              <span class="role-text">
+                <span class="role-name">{{ role.name }}<span class="role-key">{{ role.key }}</span></span>
+                <span class="role-desc">{{ role.description }}</span>
+              </span>
+            </NCheckbox>
+          </NCheckboxGroup>
+        </NFormItem>
+
+        <div class="grants-block">
+          <span class="grants-title">单点授权</span>
+          <p class="form-note">角色之外需要单独追加的权限；角色已覆盖的权限无需重复勾选。</p>
+          <div v-for="row in promote.grants" :key="row.codename" class="grant-row">
+            <NCheckbox v-model:checked="row.checked">
+              <span class="grant-name">{{ grantMeta(row.codename).label }}</span>
+              <span class="grant-code">{{ row.codename }}</span>
+            </NCheckbox>
+            <NInput
+              v-if="row.checked && grantMeta(row.codename).scoped"
+              v-model:value="row.scope"
+              size="small"
+              class="grant-scope"
+              :placeholder="scopePlaceholder(row.codename)"
+            />
+          </div>
+        </div>
+      </template>
+      <p v-if="promote.error" class="editor-error" role="alert">{{ promote.error }}</p>
+    </NForm>
+  </AppModal>
 </template>
 
 <style scoped>
@@ -717,6 +947,103 @@ onMounted(() => load())
   font-size: 0.875rem;
   line-height: 1.6;
   transition: color var(--duration-theme) var(--ease-theme);
+}
+
+.promote-warning {
+  margin: 0 0 12px;
+  color: var(--warning);
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  transition: color var(--duration-theme) var(--ease-theme);
+}
+
+.role-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+}
+
+.role-option {
+  align-items: flex-start;
+}
+
+.role-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.role-name {
+  color: var(--foreground);
+  font-size: 0.875rem;
+  transition: color var(--duration-theme) var(--ease-theme);
+}
+
+.role-key {
+  margin-left: 6px;
+  color: var(--muted-foreground);
+  font-family: 'SF Mono', 'Cascadia Code', 'Consolas', monospace;
+  font-size: 0.75rem;
+}
+
+.role-desc {
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  transition: color var(--duration-theme) var(--ease-theme);
+}
+
+.grants-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  transition: border-color var(--duration-theme) var(--ease-theme);
+}
+
+.grants-title {
+  color: var(--foreground);
+  font-size: 0.875rem;
+  transition: color var(--duration-theme) var(--ease-theme);
+}
+
+.grants-block .form-note {
+  margin: 0;
+}
+
+.grant-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 4px 0;
+}
+
+.grant-name {
+  color: var(--foreground);
+  font-size: 0.875rem;
+  transition: color var(--duration-theme) var(--ease-theme);
+}
+
+.grant-code {
+  margin-left: 6px;
+  color: var(--muted-foreground);
+  font-family: 'SF Mono', 'Cascadia Code', 'Consolas', monospace;
+  font-size: 0.75rem;
+}
+
+.grant-scope {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.editor-error {
+  margin: 6px 0 0;
+  color: var(--destructive);
+  font-size: 0.8125rem;
 }
 
 @media (width <= 768px) {
