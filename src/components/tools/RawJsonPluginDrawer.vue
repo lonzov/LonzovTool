@@ -19,6 +19,7 @@ import RawJsonPluginChangelogModal from './RawJsonPluginChangelogModal.vue'
 import RawJsonPluginDetailModal from './RawJsonPluginDetailModal.vue'
 import RawJsonPluginErrorNotice from './RawJsonPluginErrorNotice.vue'
 import RawJsonPluginInstallModal from './RawJsonPluginInstallModal.vue'
+import RawJsonPluginPreviewOverlay from './RawJsonPluginPreviewOverlay.vue'
 import { confirmDialog } from '../../composables/useConfirm.js'
 import { useFeedbackDrawer } from '../../composables/useFeedbackDrawer.js'
 import { useMobileSheet } from '../../composables/useMobileSheet.js'
@@ -26,6 +27,7 @@ import { compareVersions } from '../../utils/pluginRuntime.js'
 import { buildPluginZip, downloadBlob } from '../../utils/pluginZip.js'
 import { isTrustedPluginAuthor, trustPluginAuthor } from '../../utils/pluginTrust.js'
 import { buildPluginErrorFeedback, classifyPluginError } from '../../utils/pluginErrors.js'
+import { parsePluginPreview } from '../../utils/pluginPreview.js'
 import {
   pluginList, pluginLoadError, pluginLoaded, pluginLoading, pluginTab, pluginDraft, pluginImportError,
   pluginInstalling, showPluginDrawer, pluginStorageFallback, clearPluginDraft, closePluginDrawer,
@@ -215,6 +217,12 @@ const draftCard = computed(() => {
     iconUrl: pluginDraft.value.iconUrl,
     bytes: pluginDraft.value.bytes,
   }
+})
+
+const draftPreviewWarning = computed(() => {
+  const raw = pluginDraft.value?.manifest?.preview
+  if (typeof raw !== 'string' || !raw.trim()) return ''
+  return parsePluginPreview(raw).ok ? '' : '预览不符合规范，提交到市场前需要修正；当前不会展示预览。'
 })
 
 const marketCount = computed(() => marketTotal.value || marketItems.value.length)
@@ -908,6 +916,11 @@ async function submitPlugin(plugin) {
               </div>
             </div>
 
+            <p v-if="draftCard && draftPreviewWarning" class="plugin-preview-warning" role="status">
+              <span class="plugin-preview-warning-dot" aria-hidden="true" />
+              <span>{{ draftPreviewWarning }}</span>
+            </p>
+
             <div v-if="draftCard" class="plugin-draft-meta">
               <span class="plugin-draft-file">{{ pluginDraft?.fileName }}</span>
               <span v-if="pluginDraft?.manifest.fields.length" class="plugin-draft-count">
@@ -1183,6 +1196,11 @@ async function submitPlugin(plugin) {
     @update:show="onPluginBetaShowChange"
     @feedback="onPluginBetaFeedback"
   />
+
+  <RawJsonPluginPreviewOverlay
+    :plugins="marketItems"
+    :enabled="showPluginDrawer && pluginTab === 'discover'"
+  />
 </template>
 
 <style scoped>
@@ -1301,6 +1319,29 @@ async function submitPlugin(plugin) {
   font-size: 12px;
   color: var(--muted-foreground);
   transition: color 0.4s ease;
+}
+.plugin-preview-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--warning) 30%, var(--border));
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--warning) 8%, var(--background));
+  font-size: 0.8125rem;
+  line-height: 1.55;
+  color: var(--foreground);
+  transition: background-color 0.4s ease, border-color 0.4s ease, color 0.4s ease;
+}
+.plugin-preview-warning-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-top: 6px;
+  border-radius: var(--radius-full);
+  corner-shape: round;
+  background: var(--warning);
 }
 .plugin-draft-file { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .plugin-draft-count { flex-shrink: 0; }

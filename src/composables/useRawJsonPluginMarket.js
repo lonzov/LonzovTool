@@ -2,6 +2,7 @@ import { computed, ref } from 'vue'
 import { accountFetch } from '../account/accountRequest.js'
 import { PLUGIN_CHANGELOG_MAX_BYTES, compareVersions, normalizeManifest } from '../utils/pluginRuntime.js'
 import { PLUGIN_MAX_ENTRY_BYTES } from '../utils/pluginPackage.js'
+import { parsePluginPreview } from '../utils/pluginPreview.js'
 import { solveDownloadChallenge } from '../utils/pluginDownloadProof.js'
 import {
   findInstalledPlugin, getPluginSource, installPlugin, isMarketInstalledPlugin, isMarketUid, pluginList,
@@ -24,7 +25,7 @@ const SUBMIT_RESTRICTION_URL = '/api/v1/plugins/submissions/restriction'
 const MARKET_DB = 'lonzovtool-plugin-market'
 const MARKET_STORE = 'market'
 const MARKET_KEY = 'list'
-const MARKET_CACHE_SCHEMA = 5
+const MARKET_CACHE_SCHEMA = 6
 export const MARKET_PAGE_SIZE = 12
 /** 市场列表请求超时：CF 免费版对大陆不稳，卡住时不能让抽屉一直停在加载态 */
 const MARKET_LIST_TIMEOUT_MS = 12_000
@@ -764,12 +765,13 @@ function manifestOf(plugin) {
   if (plugin.license) manifest.license = plugin.license
   if (plugin.textInput === false) manifest.textInput = false
   if (plugin.changelogPath) manifest.changelog = plugin.changelogPath
+  if (plugin.preview) manifest.preview = plugin.preview
   return manifest
 }
 
 /**
  * 提交审核。
- * @param {{ name: string, summary: string, description: string, category: string, tags: string[], icon: string }} form
+ * @param {{ name: string, summary: string, description: string, category: string, tags: string[], icon: string, preview?: string }} form
  */
 export async function submitPluginToMarket(form) {
   // 先抢占提交锁再读源码：读 IDB 是异步的，置位放在 await 之后会漏掉双击的第二发
@@ -802,6 +804,15 @@ export async function submitPluginToMarket(form) {
     ) {
       throw new Error('插件内容在提交窗口打开后已更新，请关闭后重新打开提交窗口')
     }
+    const manifest = manifestOf(current)
+    const previewInput = String(form.preview ?? '').trim()
+    if (previewInput) {
+      const preview = parsePluginPreview(previewInput)
+      if (!preview.ok) throw new Error(`预览不符合要求：${preview.error}`)
+      manifest.preview = JSON.stringify({ rawtext: preview.elements })
+    } else {
+      delete manifest.preview
+    }
     const payload = await accountFetch(SUBMIT_URL, {
       method: 'POST',
       body: JSON.stringify({
@@ -813,7 +824,7 @@ export async function submitPluginToMarket(form) {
         category: form.category.trim(),
         tags: Array.isArray(form.tags) ? form.tags : [],
         icon: form.icon || '',
-        manifest: manifestOf(current),
+        manifest,
         source,
         changelog: current.changelog || '',
       }),

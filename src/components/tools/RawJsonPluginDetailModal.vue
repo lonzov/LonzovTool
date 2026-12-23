@@ -17,12 +17,16 @@ import {
 import AppButton from '../ui/AppButton.vue'
 import AppModal from '../ui/AppModal.vue'
 import MarkdownRenderer from '../MarkdownRenderer.vue'
+import RawJsonPreviewBox from './RawJsonPreviewBox.vue'
 import RawJsonPluginErrorNotice from './RawJsonPluginErrorNotice.vue'
 import { avatarDataUri } from '../../account/avatar.js'
 import { accountFetch } from '../../account/accountRequest.js'
 import { useFeedbackDrawer } from '../../composables/useFeedbackDrawer.js'
+import { langRevision, lookupTranslate } from '../../composables/useRawJsonLang.js'
+import { simulator } from '../../composables/useRawJsonSimulator.js'
 import { copyText } from '../../utils/clipboard.js'
 import { buildPluginErrorFeedback, classifyPluginError } from '../../utils/pluginErrors.js'
+import { buildPluginPreview } from '../../utils/pluginPreviewRender.js'
 import { PLUGIN_LICENSE_MAP } from '../../utils/pluginRuntime.js'
 import { isTrustedPluginAuthor, pluginAuthorUid, untrustPluginAuthor } from '../../utils/pluginTrust.js'
 
@@ -93,6 +97,16 @@ const bytesLabel = computed(() => {
 })
 const hasDownloads = computed(() => target.value.downloads !== undefined && target.value.downloads !== null)
 const downloadsLabel = computed(() => (Number(target.value.downloads) || 0).toLocaleString('zh-CN'))
+
+const previewRaw = computed(() => String(target.value.preview || '').trim())
+const previewHtml = computed(() => {
+  if (!previewRaw.value) return ''
+  void langRevision.value
+  return buildPluginPreview(previewRaw.value, {
+    lookup: lookupTranslate,
+    simulator: simulator.value,
+  }).html || ''
+})
 
 const hasChangelog = computed(() => Boolean(
   target.value.has_changelog || target.value.changelog || target.value.changelogPath,
@@ -293,6 +307,11 @@ function untrustAuthor() {
         <h4 class="pd-section-title">详细说明</h4>
         <p v-if="descriptionText" class="pd-description">{{ descriptionText }}</p>
         <p v-else class="pd-description pd-description--empty">这个插件没有填写详细说明。</p>
+      </section>
+
+      <section v-if="previewHtml" class="pd-section pd-preview-section">
+        <h4 class="pd-section-title">预览</h4>
+        <RawJsonPreviewBox :html="previewHtml" :zoomable="false" />
       </section>
 
       <section v-if="hasChangelog" class="pd-section pd-changelog-section">
@@ -536,6 +555,7 @@ function untrustAuthor() {
 .pd-description--empty {
   color: var(--muted-foreground);
 }
+.pd-preview-section :deep(.preview-box) { max-height: 260px; }
 
 .pd-changelog-section {
   padding-top: 12px;

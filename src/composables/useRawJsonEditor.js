@@ -8,7 +8,9 @@
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useMessage } from 'naive-ui'
 import { renderRawtext } from '../utils/mcTextRender.js'
-import { parseJsonWithHint } from '../utils/jsonError.js'
+import { parseRawJsonInput } from '../utils/rawJsonInput.js'
+import { validateElement } from '../utils/rawJsonValidate.js'
+export { validateElement }
 import { copyText } from '../utils/clipboard.js'
 import { lookupTranslate, langRevision } from './useRawJsonLang.js'
 import { simulator } from './useRawJsonSimulator.js'
@@ -300,53 +302,6 @@ export const elementCount = computed(() => data.value.length)
 export const modeLabel = computed(() =>
   cmdType.value === 'titleraw' ? `titleraw ${titlePos.value}` : 'tellraw'
 )
-
-// ========== 验证 ==========
-/**
- * 单个元素的校验。每条错误带 field：界面据此把问题标到对应字段上，
- * msg 只写规则本身，序号与位置由调用方拼（同一行里再写一遍 #N 是噪音）。
- */
-export function validateElement(el) {
-  const errors = []
-
-  if (!el || typeof el !== 'object' || Array.isArray(el)) {
-    return [{ field: 'element', msg: '元素必须是对象' }]
-  }
-
-  // 与游戏一致的元素优先级：translate > text > score > selector
-  if (el.translate !== undefined) {
-    if (typeof el.translate !== 'string') errors.push({ field: 'translate', msg: '键名必须是字符串' })
-    else if (el.translate === '') errors.push({ field: 'translate', msg: '键名不能为空' })
-    if (el.with !== undefined) {
-      if (Array.isArray(el.with)) {
-        for (let wi = 0; wi < el.with.length; wi++) {
-          if (typeof el.with[wi] !== 'string') {
-            errors.push({ field: 'with', msg: `参数 ${wi + 1} 必须是字符串` })
-          }
-        }
-      } else if (!el.with.rawtext || !Array.isArray(el.with.rawtext)) {
-        errors.push({ field: 'with', msg: 'with 必须是参数数组或 rawtext 对象' })
-      }
-    }
-  } else if (el.text !== undefined) {
-    if (typeof el.text !== 'string') errors.push({ field: 'text', msg: '文本必须是字符串' })
-    else if (el.text === '') errors.push({ field: 'text', msg: '文本不能为空' })
-  } else if (el.selector !== undefined) {
-    if (typeof el.selector !== 'string') errors.push({ field: 'selector', msg: '选择器必须是字符串' })
-    else if (!el.selector.startsWith('@')) errors.push({ field: 'selector', msg: '选择器需要以 @ 开头' })
-  } else if (el.score !== undefined) {
-    if (!el.score || typeof el.score !== 'object') {
-      errors.push({ field: 'score', msg: '记分板必须是对象' })
-    } else {
-      if (!el.score.name) errors.push({ field: 'score.name', msg: '记分项缺少 name' })
-      if (!el.score.objective) errors.push({ field: 'score.objective', msg: '记分项缺少 objective' })
-    }
-  } else {
-    errors.push({ field: 'type', msg: '未知的元素类型' })
-  }
-
-  return errors
-}
 
 export function validate() {
   const errors = []
@@ -880,26 +835,9 @@ export function closeImport() {
 }
 
 export async function parseImport() {
-  const text = importText.value.trim()
   importError.value = ''
   try {
-    if (!text) throw new Error('请输入指令')
-    let jsonStr = ''; let itype = 'tellraw'; let target = '@a'; let pos = 'actionbar'
-    const t1 = text.match(/\/?tellraw\s+(\S+)\s+(.+)/s)
-    if (t1) { target = t1[1]; jsonStr = t1[2]; itype = 'tellraw' }
-    else {
-      const t2 = text.match(/\/?titleraw\s+(\S+)\s+(\S+)\s+(.+)/s)
-      if (t2) { target = t2[1]; pos = t2[2]; jsonStr = t2[3]; itype = 'titleraw' }
-      else if (text.startsWith('{')) { jsonStr = text }
-      else throw new Error('格式错误：需要 tellraw 或 titleraw 开头，或直接粘贴 JSON 对象')
-    }
-    // 不用裸 JSON.parse：它的报错文案各浏览器不一致，用户看不懂
-    const json = parseJsonWithHint(jsonStr)
-    if (!json.rawtext || !Array.isArray(json.rawtext)) throw new Error('缺少 rawtext 数组')
-    const valid = sanitizeElements(json.rawtext).filter(e =>
-      e.text !== undefined || e.selector !== undefined || e.score !== undefined || e.translate !== undefined
-    )
-    if (valid.length === 0) throw new Error('未找到有效元素')
+    const { elements: valid, itype, target, pos } = parseRawJsonInput(importText.value)
     if (data.value.length > 0) {
       const confirmed = await confirmDialog({
         title: '导入指令',
@@ -997,7 +935,7 @@ export function useRawJsonEditor() {
     previewHtml, jsonOutput, commandOutput, cmdLength, modeLabel,
     // 函数
     pushUndo, undo, redo, triggerSave,
-    validate,
+  validate,
     getElType, getElTypeLabel, getElPreviewText, getElTypeClass, getElementKey,
     addElement, editElement, deleteElement, copyElement, moveElement,
     createElement, startInlineEdit, stopInlineEdit, toggleInlineEdit,

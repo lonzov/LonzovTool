@@ -341,7 +341,7 @@ function normalizeManifestText(value, label, maxLength) {
  * @param {object} raw
  * @returns {{ id: string, name: string, version: string, apiVersion: number,
  *   author: string, description: string, category: string, tags: string[],
- *   fields: object[], entry?: string, license?: string, changelog?: string }}
+ *   fields: object[], entry?: string, license?: string, changelog?: string, preview?: string }}
  */
 export function normalizeManifest(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -380,6 +380,11 @@ export function normalizeManifest(raw) {
   const entry = normalizeArchivePath(raw.entry, 'entry')
   if (entry === 'manifest.json') throw new Error('entry 不能指向 manifest.json')
   const changelog = normalizeManifestChangelog(raw.changelog)
+  // 预览保持原样带入提交弹窗/审核；单行与 rawjson 语义在提交、审核和展示前统一校验
+  if (raw.preview !== undefined && raw.preview !== null && typeof raw.preview !== 'string') {
+    throw new Error('preview 必须是字符串')
+  }
+  const preview = typeof raw.preview === 'string' ? raw.preview : ''
   const manifest = {
     id,
     name,
@@ -395,6 +400,7 @@ export function normalizeManifest(raw) {
   if (entry) manifest.entry = entry
   if (license) manifest.license = license
   if (changelog) manifest.changelog = changelog
+  if (preview.trim()) manifest.preview = preview
   return manifest
 }
 

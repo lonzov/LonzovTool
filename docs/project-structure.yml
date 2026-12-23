@@ -78,18 +78,20 @@ src:
       RawJsonColorModal.vue: T显编辑器：颜色参考表弹窗
       RawJsonLangModal.vue: T显编辑器：语言包管理弹窗（导入/切换/重命名/删除）
       RawJsonSimulatorModal.vue: T显编辑器：预览模拟器弹窗（玩家名/缺失分值/标签/记分板）
-      RawJsonPluginDrawer.vue: T显编辑器：插件抽屉（标题带 beta，发现/导入/已安装三页，搜索与分类/标签级联筛选、首次打开测试版提示、导入文档入口、导入页高级配置本地调试、安装前作者信任提示、批量更新风险确认、市场错误条与重试/反馈预填、更新日志与详情弹窗、已安装导出 ZIP）
-      RawJsonPluginCard.vue: T显编辑器：插件卡片（图标/名称/作者版本体积下载量/开源声明/说明/运行或安装/本地导入与调试标记/更新日志/启用开关/更多菜单），更多菜单含查看详情，市场安装与已安装运行均为右上角操作图标按钮，三点菜单为描边次操作，信任作者的昵称带绿色下划线
+      RawJsonPluginDrawer.vue: T显编辑器：插件抽屉（标题带 beta，发现/导入/已安装三页，搜索与分类/标签级联筛选、首次打开测试版提示、导入页非法预览警告、导入文档入口、导入页高级配置本地调试、安装前作者信任提示、批量更新风险确认、市场错误条与重试/反馈预填、发现页预览浮层挂载、更新日志与详情弹窗、已安装导出 ZIP）
+      RawJsonPluginCard.vue: T显编辑器：插件卡片（图标/名称/作者版本体积下载量/开源声明/说明/运行或安装/本地导入与调试标记/更新日志/启用开关/更多菜单），更多菜单含查看详情，市场安装与已安装运行均为右上角操作图标按钮，三点菜单为描边次操作，信任作者的昵称带绿色下划线；data-plugin-key 供预览浮层定位
+      RawJsonPluginPreview.vue: T显编辑器：插件预览展示组件，按 T显 rawjson 渲染游戏预览；审核/详情用完整预览框，悬浮用紧凑内容，非法时显示红色原因或按调用方隐藏
+      RawJsonPluginPreviewOverlay.vue: T显编辑器：发现页插件预览浮层，Shift 跟随鼠标/点击定位，半透明深色卡片与不透明描边，点击其他区域或切页立即销毁
       RawJsonPluginRunModal.vue: T显编辑器：插件生成弹窗（按清单渲染参数表单 + 实时预览 + 写入元素）
       RawJsonPluginCheckboxField.vue: T显编辑器：插件选择控件（对号勾选/圆形/圆角矩形三种样式，单选/多选、互斥项与数量限制）
-      RawJsonPluginSubmitModal.vue: T显编辑器：提交到市场弹窗（登录判定与等级配额提示、清单预填、图标压缩、提交审核）
+      RawJsonPluginSubmitModal.vue: T显编辑器：提交到市场弹窗（登录判定与等级配额提示、清单预填、图标压缩、预览 Raw JSON 带入与校验、提交审核时归一为单行纯 JSON）
       RawJsonPluginInstallModal.vue: T显编辑器：市场插件安装前确认弹窗，Markdown warning 风险提示 + 作者/作者 UID/下载量/版本/体积，提供安装与信任此作者
       RawJsonPluginBatchUpdateModal.vue: T显编辑器：批量更新前风险确认弹窗，聚合展示待更新插件的图标、名称与风险信息卡，提供取消与全部更新
       RawJsonPluginRiskFacts.vue: T显编辑器：安装/批量更新风险弹窗共用的插件信息卡（作者/作者 UID/下载量/版本/体积 + 行首图标）
       RawJsonPluginErrorNotice.vue: T显编辑器：插件市场操作错误条，展示归类后的错误并提供重试与去反馈
       RawJsonPluginBetaModal.vue: T显编辑器：插件系统测试版首次打开提示，说明测试阶段并引导前往侧边栏建议反馈，已读标记持久化
       RawJsonPluginChangelogModal.vue: T显编辑器：插件更新日志弹窗（单独拉取并禁用原始 HTML 渲染 Markdown，不加载外链图片，读取失败提供重试与反馈预填）
-      RawJsonPluginDetailModal.vue: T显编辑器：插件详情弹窗，展示插件 ID（可复制）/分类/标签/开源声明等与可折叠更新日志，信任作者时显示徽标并可取消信任
+      RawJsonPluginDetailModal.vue: T显编辑器：插件详情弹窗，展示插件 ID（可复制）/分类/标签/开源声明、合法预览与可折叠更新日志，信任作者时显示徽标并可取消信任
       ui:
         ToolPageHeader.vue: 工具页标题区（图标 + 标题 + 简介）
         ToolCard.vue: 工具卡片外壳，内容区与底部操作栏分两段，分割线贯穿整卡
@@ -180,7 +182,7 @@ src:
     pages/ConsolePromo.vue: 推广位管理页，四档槽位的图文、到期时间与隐藏，配图可点击/拖拽/粘贴选择、保存时上传，可跳转 Umami 查看埋点数据
     pages/ConsoleOverview.vue: 控制台概览页，待办数量卡（抽屉展开明细）、站点指标、访问统计、提交预览、Uptime 与管理日志
     pages/ConsoleSubmissions.vue: 网址提交审核页，待审队列与通过/拒绝，支持 ?id= 定位并高亮指定提交
-    pages/ConsolePlugins.vue: 插件市场审核页，发现页同款卡片网格与搜索/分类标签筛选分页，详情抽屉含清单、源码、更新日志、开源声明、审核备注与通过/拒绝/撤回/删除，待审核提交可编辑展示字段、清单与源码（含语法高亮、图标替换、浏览器草稿恢复），通过时记录改动供作者查看，可封禁提交者
+      pages/ConsolePlugins.vue: 插件市场审核页，发现页同款卡片网格与搜索/分类标签筛选分页，详情抽屉含清单、源码、更新日志、开源声明、审核预览、审核备注与通过/拒绝/撤回/删除，待审核提交可编辑展示字段、清单与源码（含语法高亮、图标替换、浏览器草稿恢复），通过时记录改动供作者查看，可封禁提交者；非法预览阻止通过
     pages/ConsoleFeedback.vue: 反馈处理页，状态筛选与增量翻页，详情含截图看大图，可标记已处理与删除，支持 ?id= 直接展开指定反馈
   composables:
     honorBrowserNotice.js: 荣耀浏览器提示，建议用户更换标准浏览器（按需加载）
@@ -203,7 +205,7 @@ src:
     useOfficialDomainCheck.js: 非官方站点检测，URL 域名非 tool.lonzov.top（排除本地开发环境）时返回 true，用于注入红色警告横幅
     usePrivacyModal.js: 隐私弹窗状态共享组合式函数
     usePWAInstall.js: PWA 安装状态管理与安装触发，处理不同系统/浏览器的安装逻辑
-    useRawJsonEditor.js: T显编辑器核心状态与逻辑（模块级单例）
+    useRawJsonEditor.js: T显编辑器核心状态与逻辑（模块级单例；导入解析与元素校验分别复用 rawJsonInput/rawJsonValidate）
     useRawJsonLayout.js: T显编辑器桌面端分栏尺寸：宽度按像素、上下分栏按比例，含越界收口与 localStorage 持久化（模块级单例）
     useRawJsonLang.js: T显编辑器语言包状态与 localforage(IndexedDB) 持久化（模块级单例）
     useRawJsonPlugins.js: T显编辑器插件状态与 IndexedDB 持久化、包导入/安装/卸载（同时清理该插件的字段与存储数据）与生成结果落地（统一 uid 管理：本地 local:<插件id>、市场 作者uid/插件id；调试绑定持久化、跨标签同步、模块级单例）
@@ -253,6 +255,10 @@ src:
     pluginDownloadProof.js: 插件下载计数的静默 SHA-256 工作量证明求解
     pluginTrust.js: 插件市场作者信任状态（localStorage 持久化），按作者 UID 归一化并回退作者名，供安装确认与信任标识共用
     pluginErrors.js: 插件市场错误归类（离线/超时/包不完整/网络）与反馈表单预填内容生成
+    rawJsonValidate.js: T显 rawtext 元素字段校验纯函数，供编辑器与插件预览复用
+    rawJsonInput.js: T显 rawjson 输入解析（tellraw/titleraw/裸 JSON 提取、rawtext 元素筛选与可选字段校验），编辑器导入与插件预览共用
+    pluginPreview.js: 插件清单 preview 的单行/rawjson 解析、提交归一与审核清单校验
+    pluginPreviewRender.js: 插件预览 HTML 渲染入口（基于 rawtext 渲染器，隔离浏览器渲染依赖）
 pluginPersistence.js: 插件字段与 input.storage 的浏览器本地持久化，按统一 uid 编码命名空间
     langPackFile.js: 语言包文件读取
     scrollToElement.js: 元素滚动定位到顶部对齐位置（带顶部留白与移动端 Chrome 重复滚动失效的规避）
@@ -364,6 +370,7 @@ scripts:
   build-game-font.py: 从基岩版 glyph 表生成 public/fonts/mc-game-<版本>.woff2，按实测度量写入逐字步进与居中偏移，版本号读 .env 或参数
 tests:
   unit/plugin-errors.test.js: 插件市场错误归类与反馈预填单元测试（node --test）
-  e2e/plugin-market.spec.js: 插件市场 Playwright 回归（测试版提示、详情/复制/更新日志、单次与全部更新、错误重试与反馈预填、卸载清数据、信任/运行/存储、超时归类）
+  unit/plugin-preview.test.js: 插件预览解析、提交归一与清单校验单元测试（node --test）
+  e2e/plugin-market.spec.js: 插件市场 Playwright 回归（测试版提示、详情/复制/更新日志/预览、导入页预览警告、提交预览校验与归一、单次与全部更新、错误重试与反馈预填、卸载清数据、信任/运行/存储、超时归类）
   e2e/helpers/pluginMarket.js: 插件市场回归的接口 mock、状态构造与抽屉操作辅助
 playwright.config.js: Playwright 回归配置（复用本地 dev server、mock 接口、失败截图与 trace）

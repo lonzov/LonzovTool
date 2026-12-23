@@ -6,6 +6,7 @@ import { ArrowUpload24Regular, Dismiss24Regular, PuzzlePiece24Filled } from '@vi
 import AppButton from '../ui/AppButton.vue'
 import AppModal from '../ui/AppModal.vue'
 import { prepareImage } from '../../utils/iconUpload.js'
+import { parsePluginPreview } from '../../utils/pluginPreview.js'
 import {
   closePluginSubmit, openPluginSubmit, showPluginSubmit, submitAccessState, submitAccount,
   submitBusy, submitError, submitPluginToMarket, submitRestriction, submitTarget, submitTierLimits,
@@ -18,7 +19,7 @@ const fileInput = ref(null)
 const formRef = ref(null)
 const iconError = ref('')
 const submitErrorEl = ref(null)
-const form = ref({ name: '', summary: '', description: '', category: '', tagsText: '', icon: '' })
+const form = ref({ name: '', summary: '', description: '', category: '', tagsText: '', icon: '', preview: '' })
 /** 关闭时保留最后一次状态，避免弹窗退场动画里内容先变成别的状态 */
 const viewState = ref(submitAccessState.value)
 
@@ -110,6 +111,7 @@ watch(showPluginSubmit, (visible) => {
     category: (target?.category || '生成器').slice(0, MAX_CATEGORY_LENGTH),
     tagsText: Array.isArray(target?.tags) ? target.tags.join('，') : '',
     icon: target?.iconUrl || '',
+    preview: target?.preview || '',
   }
   nextTick(() => formRef.value?.restoreValidation())
 }, { immediate: true })
@@ -270,6 +272,15 @@ const rules = {
     trigger: ['input', 'blur'],
   }],
   description: [textLengthRule('详细说明', MAX_DESCRIPTION_LENGTH)],
+  preview: [{
+    validator: (_, value) => {
+      const text = String(value ?? '').trim()
+      if (!text) return true
+      const parsed = parsePluginPreview(text)
+      return parsed.ok ? true : new Error(`预览不符合要求：${parsed.error}`)
+    },
+    trigger: ['input', 'blur'],
+  }],
 }
 
 function clearSubmitError() {
@@ -299,6 +310,7 @@ async function doSubmit() {
       category: form.value.category,
       tags,
       icon: form.value.icon,
+      preview: form.value.preview,
     })
     message.success('已提交审核，通过后会出现在插件市场的发现页')
   } catch {
@@ -457,6 +469,15 @@ async function doSubmit() {
             :autosize="{ minRows: 3, maxRows: 6 }"
             :maxlength="MAX_DESCRIPTION_LENGTH"
             placeholder="可选：用法、参数说明、注意事项"
+            @update:value="clearSubmitError"
+          />
+        </NFormItem>
+
+        <NFormItem label="预览（Raw JSON）" path="preview">
+          <NInput
+            v-model:value="form.preview"
+            size="small"
+            placeholder="可选，单行 Raw JSON；可粘贴 /tellraw 或 JSON"
             @update:value="clearSubmitError"
           />
         </NFormItem>

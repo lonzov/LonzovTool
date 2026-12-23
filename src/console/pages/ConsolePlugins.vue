@@ -8,6 +8,7 @@ import {
   DismissCircle24Regular, Edit24Regular, Filter24Regular, LockClosed24Regular, PuzzlePiece24Regular,
   Search24Regular,
 } from '@vicons/fluent'
+import RawJsonPluginPreview from '../../components/tools/RawJsonPluginPreview.vue'
 import AppButton from '../../components/ui/AppButton.vue'
 import SheetHandle from '../../components/ui/SheetHandle.vue'
 import CapabilityBanModal from '../components/CapabilityBanModal.vue'
@@ -22,6 +23,7 @@ import { consoleFetch } from '../consoleRequest.js'
 import { usePermissions } from '../usePermissions.js'
 import { useSensitiveTrust } from '../useSensitiveTrust.js'
 import { prepareImage } from '../../utils/iconUpload.js'
+import { validatePluginPreviewForManifest } from '../../utils/pluginPreview.js'
 import { buildPluginZip, downloadBlob } from '../../utils/pluginZip.js'
 import { normalizeManifest, PLUGIN_LICENSES, PLUGIN_LICENSE_MAP } from '../../utils/pluginRuntime.js'
 import { clearReviewDraft, loadReviewDraft, saveReviewDraft } from '../pluginReviewDraft.js'
@@ -180,6 +182,22 @@ let draftWatchPaused = false
 const editDiffKeys = computed(() => diffEditKeys(detail.value, editForm.value))
 const hasEdits = computed(() => editDiffKeys.value.length > 0)
 const editDirtyLabels = computed(() => editDiffKeys.value.map(key => EDIT_FIELD_LABELS[key]))
+
+/**
+ * 审核抽屉预览：有未保存修改时跟随编辑表单里的清单（通过时会一并提交），否则用详情里的原始清单。
+ * 详情未就绪前不解析清单，避免加载中或读取失败时把空清单误报成预览不合法。
+ */
+const previewState = computed(() => {
+  if (!detailReady.value) return { raw: '', overrideError: '' }
+  const manifest = hasEdits.value ? parseManifestText(editForm.value.manifestText) : detail.value?.manifest
+  if (hasEdits.value && !manifest) {
+    return { raw: '', overrideError: '清单不是合法 JSON，无法读取预览' }
+  }
+  const value = manifest?.preview
+  if (value === undefined || value === null) return { raw: '', overrideError: '' }
+  if (typeof value !== 'string') return { raw: '', overrideError: '预览必须是字符串' }
+  return { raw: value, overrideError: '' }
+})
 
 const banOpen = ref(false)
 const banTarget = ref({ uid: 0, label: '' })
@@ -951,6 +969,17 @@ function manifestRawError(value) {
   return ''
 }
 
+/**
+ * 清单里的预览字段检查：空值放行，非字符串、多行、非纯 JSON 或不可渲染都不合规。
+ * 审核清单只能存纯 JSON，tellraw/titleraw 前缀仅在提交弹窗输入阶段接受。
+ */
+function previewCheckError(manifest) {
+  const value = manifest?.preview
+  if (value === undefined || value === null) return ''
+  if (typeof value !== 'string') return '预览必须是字符串'
+  return validatePluginPreviewForManifest(value)
+}
+
 function manifestCheckError(manifest) {
   const rawError = manifestRawError(manifest)
   if (rawError) return rawError
@@ -963,6 +992,8 @@ function manifestCheckError(manifest) {
   } catch (error) {
     return String(error?.message || '插件清单格式不合法')
   }
+  const previewError = validatePluginPreviewForManifest(normalized.preview)
+  if (previewError) return previewError
   const tagError = tagListError(manifest.tags, '清单')
   if (tagError) return tagError
   if (utf8Bytes(JSON.stringify(normalized)) > EDIT_LIMITS.manifestBytes) {
@@ -1025,6 +1056,9 @@ function validateEditForm() {
   if (diffs.includes('manifest')) {
     if (!manifest) setError('manifest', '清单不是合法的 JSON 对象')
     else setError('manifest', manifestCheckError(manifest))
+  } else if (manifest) {
+    // 清单没改也要复核预览：通过会连同其它字段的修改一起上架，原清单里的非法预览同样要拦下
+    setError('manifest', previewCheckError(manifest))
   }
   // 更新日志正文与清单里的 changelog 路径必须同时存在或同时移除，否则后端会 422；
   // 前端先提示，避免审核员填完正文才发现还要去改清单。
@@ -1420,15 +1454,29 @@ async function review(item, status) {
     reviewBlock.value = null
   }
   let edits = null
-  if (status === 'approved' && editing) {
-    const validation = validateEditForm()
-    editErrors.value = validation.errors
-    if (validation.firstKey) {
-      editOpen.value = true
-      nextTick(() => focusEditError(validation.firstKey))
+  if (status === 'approved') {
+    if (editing) {
+      const validation = validateEditForm()
+      editErrors.value = validation.errors
+      if (validation.firstKey) {
+        editOpen.value = true
+        nextTick(() => focusEditError(validation.firstKey))
+        return
+      }
+      edits = buildEditsPayload()
+    }
+    // 没有编辑时 validateEditForm 不会跑清单规则，这里对最终生效的清单再拦一次预览
+    const effectiveManifest = editing ? parseManifestText(editForm.value.manifestText) : detail.value.manifest
+    const previewError = previewCheckError(effectiveManifest)
+    if (previewError) {
+      message.warning('预览不符合规范，请先修正清单里的预览或清空后再通过')
+      if (detail.value.status === 'pending' && detail.value.can_review) {
+        editErrors.value = { ...editErrors.value, manifest: previewError }
+        editOpen.value = true
+        nextTick(() => focusEditError('manifest'))
+      }
       return
     }
-    edits = buildEditsPayload()
   }
   if (status === 'pending') {
     const confirmed = await confirmDialog({
@@ -1966,6 +2014,18 @@ onBeforeUnmount(() => {
           <section v-if="detail.description" class="detail-section">
             <h3 class="detail-section-title">详细说明</h3>
             <p class="detail-text">{{ detail.description }}</p>
+          </section>
+
+          <section v-if="detailLoading || detailReady" class="detail-section plugin-preview-section">
+            <h3 class="detail-section-title">预览</h3>
+            <p v-if="!detailReady" class="detail-text">正在读取详情…</p>
+            <RawJsonPluginPreview
+              v-else
+              variant="stage"
+              :raw="previewState.raw"
+              :override-error="previewState.overrideError"
+              empty-text="未配置预览"
+            />
           </section>
 
           <section v-if="detailReady && detail.changelog" class="detail-section">
@@ -3121,6 +3181,21 @@ html[data-motion='reduced'] .tab-fade {
   font-weight: 600;
   color: var(--foreground);
   transition: color 0.4s ease;
+}
+
+.plugin-preview-section {
+  min-width: 0;
+}
+
+/* 预览框限高并内部滚动，长内容不撑开抽屉；窄屏由预览框自己横向滚动，不溢出抽屉 */
+.plugin-preview-section :deep(.preview-stage) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.plugin-preview-section :deep(.preview-box) {
+  max-width: 100%;
+  max-height: 260px;
 }
 
 .review-edit-section {
