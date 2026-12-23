@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer'
 import { expect, test } from '@playwright/test'
 import {
   addPlugin,
@@ -53,9 +54,10 @@ test('首次打开插件抽屉展示测试版提示，关闭后记录已读且�
 })
 
 test('插件详情展示插件 ID、复制按钮、行首图标与默认折叠的更新日志', async ({ page }) => {
+  const previewRaw = '{"rawtext":[{"text":"§6预览演示\\n第二行"}]}'
   const state = createMarketState([
     {
-      item: makePlugin({ id: 'demo.text', name: '示例插件' }),
+      item: makePlugin({ id: 'demo.text', name: '示例插件', preview: previewRaw }),
       changelog: '# 1.0.0\n\n- 首次发布\n- 支持参数输出',
     },
   ])
@@ -93,6 +95,109 @@ test('插件详情展示插件 ID、复制按钮、行首图标与默认折叠�
   await expect(modal.locator('.pd-changelog-panel')).toContainText('首次发布')
   await expect(modal.locator('.pd-changelog-panel')).toContainText('支持参数输出')
   await expect(modal.locator('.pd-changelog-panel')).not.toContainText('这个版本没有填写更新日志')
+  const preview = modal.locator('.pd-preview-section')
+  await expect(preview).toBeVisible()
+  await expect(preview).toContainText('预览演示')
+  await expect(preview).toContainText('第二行')
+})
+
+test('导入页对非法清单预览给出单行警告，提交弹窗自动带入并校验后才能提交', async ({ page }) => {
+  const state = createMarketState([])
+  state.account = { uid: 48, name: '测试账号', email: 'test@example.com' }
+  await mockPluginMarket(page, state)
+  await gotoPluginTool(page)
+  await openPluginDrawer(page, { tab: 'import' })
+
+  const invalidPreview = '{"rawtext":['
+  const source = [
+    '/* @plugin',
+    JSON.stringify({
+      id: 'local.preview',
+      name: '本地预览插件',
+      version: '1.0.0',
+      apiVersion: 1,
+      author: '本地作者',
+      description: '测试本地导入预览',
+      category: '示例',
+      preview: invalidPreview,
+    }),
+    '*/',
+    "export default { generate() { return { text: 'ok' } } }",
+  ].join('\n')
+  await page.locator('.plugin-file-input').setInputFiles({
+    name: 'local-preview.js',
+    mimeType: 'text/javascript',
+    buffer: Buffer.from(source, 'utf8'),
+  })
+
+  const warning = page.locator('.plugin-preview-warning')
+  await expect(warning).toBeVisible()
+  await expect(warning).toContainText('预览不符合规范')
+  await expect(page.locator('.plugin-draft-meta')).toBeVisible()
+  const order = await page.evaluate(() => {
+    const warn = document.querySelector('.plugin-preview-warning')
+    const meta = document.querySelector('.plugin-draft-meta')
+    if (!warn || !meta) return 0
+    return warn.compareDocumentPosition(meta) & Node.DOCUMENT_POSITION_FOLLOWING ? 1 : -1
+  })
+  expect(order).toBe(1)
+
+  await page.locator('.plugin-card').filter({ hasText: '本地预览插件' })
+    .getByRole('button', { name: '安装「本地预览插件」' }).click()
+  await expect(page.locator('.n-message').filter({ hasText: '已安装「本地预览插件」' })).toBeVisible()
+  await openInstalledTab(page)
+  await openCardMenu(page, '本地预览插件', '提交到市场', { installed: true })
+
+  const submitModal = page.locator('.n-modal').filter({ hasText: '提交到市场' })
+  await expect(submitModal).toBeVisible()
+  const previewInput = submitModal.locator('.ps-form .n-form-item')
+    .filter({ hasText: '预览（Raw JSON）' }).locator('input')
+  await expect(previewInput).toHaveValue(invalidPreview)
+  await submitModal.getByRole('button', { name: '提交审核', exact: true }).click()
+  await expect(submitModal.locator('.n-form-item-feedback--error')).toContainText('预览不符合要求')
+  expect(state.submitted).toBeNull()
+
+  await previewInput.fill('tellraw @a {"rawtext":[{"text":"§6修正后的预览"}]}')
+  await submitModal.getByRole('button', { name: '提交审核', exact: true }).click()
+  await expect(page.locator('.n-message').filter({ hasText: '已提交审核' })).toBeVisible()
+  await expect(submitModal).toBeHidden()
+  expect(state.submitted.manifest.preview).toBe('{"rawtext":[{"text":"§6修正后的预览"}]}')
+  expect(state.submitted.manifest.preview).not.toContain('\n')
+})
+
+test('详情弹窗忽略不合法的清单预览', async ({ page }) => {
+  const state = createMarketState([
+    {
+      item: makePlugin({ id: 'demo.bad-preview', name: '坏预览插件', preview: '{"rawtext":[' }),
+      changelog: '# 1.0.0\n\n- 首次发布',
+    },
+  ])
+  await mockPluginMarket(page, state)
+  await gotoPluginTool(page)
+  await openPluginDrawer(page)
+  const modal = await openDetail(page, '坏预览插件')
+  await expect(modal.locator('.pd-preview-section')).toHaveCount(0)
+  await expect(modal).not.toContainText('预览不规范')
+})
+
+test('已安装页卡片同样支持点击预览', async ({ page }) => {
+  const previewRaw = '{"rawtext":[{"text":"§6已安装卡片预览"}]}'
+  const state = createMarketState([
+    { item: makePlugin({ id: 'demo.installed-preview', name: '已安装预览插件', preview: previewRaw }) },
+  ])
+  await mockPluginMarket(page, state)
+  await gotoPluginTool(page)
+  await openPluginDrawer(page)
+  await installFromDiscover(page, '已安装预览插件')
+  await openInstalledTab(page)
+
+  await page.locator('.plugin-card--installed').filter({ hasText: '已安装预览插件' })
+    .locator('.plugin-desc:not(.plugin-desc--measure)').click()
+  const overlay = page.locator('.plugin-preview-float')
+  await expect(overlay).toBeVisible()
+  await expect(overlay).toContainText('已安装卡片预览')
+  await page.locator('.n-drawer-header').first().click({ position: { x: 120, y: 20 } })
+  await expect(overlay).toBeHidden()
 })
 
 test('已安装页与发现页更新都直接执行，更新成功后自动打开更新日志', async ({ page }) => {

@@ -2,7 +2,7 @@ import { expect } from '@playwright/test'
 
 export const PLUGIN_ICON = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
 
-export function makePlugin({ id, name, version = '1.0.0', changelog = '' }) {
+export function makePlugin({ id, name, version = '1.0.0', changelog = '', preview = '' }) {
   return {
     plugin_key: `7/${id}`,
     plugin_id: id,
@@ -19,6 +19,7 @@ export function makePlugin({ id, name, version = '1.0.0', changelog = '' }) {
     bytes: 512,
     downloads: 0,
     has_changelog: Boolean(changelog),
+    preview,
     icon: PLUGIN_ICON,
   }
 }
@@ -38,6 +39,7 @@ export function addPlugin(state, item, { changelog = '', source = '' } = {}) {
       tags: item.tags,
       license: item.license,
       fields: [],
+      ...(item.preview ? { preview: item.preview } : {}),
     },
     source: source || 'export default { generate(input) { return { text: `生成：${input.text || \'\'}` } } }',
   }
@@ -66,6 +68,8 @@ export function createMarketState(plugins = []) {
     detailIncomplete: false,
     offline: false,
     changelogFail: false,
+    account: null,
+    submitted: null,
   }
   for (const plugin of plugins) {
     addPlugin(state, plugin.item, { changelog: plugin.changelog || '', source: plugin.source || '' })
@@ -103,7 +107,28 @@ export async function mockPluginMarket(page, state) {
       )
     }
     if (path === '/api/v1/account/me') {
+      if (state.account) return json({ account: state.account })
       return json({ error: { code: 'unauthorized', message: '请先登录' } }, 401)
+    }
+    if (path === '/api/v1/tiers') {
+      return json({
+        tiers: [
+          { tier: 0, name: 'Lv.0', quotas: { plugin_pending: 0, plugin_daily: 0 } },
+          { tier: 1, name: 'Lv.1', quotas: { plugin_pending: 1, plugin_daily: 1 } },
+          { tier: 2, name: 'Lv.2', quotas: { plugin_pending: 3, plugin_daily: 5 } },
+        ],
+      })
+    }
+    if (path === '/api/v1/plugins/submissions/restriction') {
+      return json({ banned: false })
+    }
+    if (path === '/api/v1/plugins/submissions' && request.method() === 'POST') {
+      state.submitted = JSON.parse(request.postData() || '{}')
+      return json({
+        id: 99,
+        status: 'pending',
+        plugin_key: `${state.account?.uid || 0}/${state.submitted.plugin_id}`,
+      }, 201)
     }
 
     let match = path.match(/^\/api\/v1\/plugins\/([^/]+)\/([^/]+)\/download-challenge$/)
