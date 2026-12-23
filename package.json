@@ -10,6 +10,9 @@
     "preview": "vite preview --host",
     "deploy": "node scripts/deploy.js",
     "b_d": "pnpm build && pnpm deploy",
+    "test:unit": "node --test tests/unit/plugin-errors.test.js",
+    "test:e2e": "playwright test",
+    "test": "pnpm run test:unit && pnpm run test:e2e",
     "lint": "run-s lint:*",
     "lint:oxlint": "oxlint . --fix",
     "lint:eslint": "eslint . --fix --cache",
@@ -38,6 +41,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.66.1",
     "@vicons/fluent": "^0.13.0",
     "@vitejs/plugin-vue": "^6.1.1",
     "eslint": "^10.16.0",
