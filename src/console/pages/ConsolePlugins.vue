@@ -11,6 +11,7 @@ import {
 import AppButton from '../../components/ui/AppButton.vue'
 import SheetHandle from '../../components/ui/SheetHandle.vue'
 import CapabilityBanModal from '../components/CapabilityBanModal.vue'
+import CodeTextarea from '../components/CodeTextarea.vue'
 import ConsolePanel from '../components/ConsolePanel.vue'
 import { avatarDataUri } from '../../account/avatar.js'
 import { confirmDialog } from '../../composables/useConfirm.js'
@@ -2373,12 +2374,12 @@ onBeforeUnmount(() => {
                   tabindex="-1"
                 >
                   <span class="review-edit-label">清单（JSON）</span>
-                  <NInput
-                    v-model:value="editForm.manifestText"
-                    class="review-edit-code"
-                    type="textarea"
-                    :autosize="{ minRows: 8, maxRows: 18 }"
-                    spellcheck="false"
+                  <CodeTextarea
+                    v-model="editForm.manifestText"
+                    language="json"
+                    :hljs="hljs"
+                    :min-rows="8"
+                    :max-rows="18"
                     :status="editErrors.manifest ? 'error' : undefined"
                     :input-props="editInputProps('manifest', 'review-edit-manifest')"
                   />
@@ -2398,12 +2399,12 @@ onBeforeUnmount(() => {
                   tabindex="-1"
                 >
                   <span class="review-edit-label">入口源码</span>
-                  <NInput
-                    v-model:value="editForm.source"
-                    class="review-edit-code"
-                    type="textarea"
-                    :autosize="{ minRows: 10, maxRows: 22 }"
-                    spellcheck="false"
+                  <CodeTextarea
+                    v-model="editForm.source"
+                    language="javascript"
+                    :hljs="hljs"
+                    :min-rows="10"
+                    :max-rows="22"
                     :status="editErrors.source ? 'error' : undefined"
                     :input-props="editInputProps('source', 'review-edit-source')"
                   />
@@ -3195,12 +3196,6 @@ html[data-motion='reduced'] .tab-fade {
 
 .review-edit-file {
   display: none;
-}
-
-.review-edit-code :deep(textarea) {
-  font-family: var(--font-mono);
-  font-size: 0.78rem;
-  line-height: 1.5;
 }
 
 .review-edit-foot {
