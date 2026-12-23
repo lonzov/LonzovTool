@@ -257,7 +257,9 @@ const runLabel = computed(() => (
   <article
     class="plugin-card"
     :class="{ 'plugin-card--installed': mode === 'installed' }"
-    :data-plugin-key="plugin.plugin_key || plugin.uid || ''"
+    :data-preview-id="mode === 'installed'
+      ? `installed:${plugin.uid || plugin.plugin_key || plugin.id || ''}`
+      : (mode === 'market' && plugin.plugin_key ? `market:${plugin.plugin_key}` : '')"
   >
     <span
       v-if="mode === 'installed' && (debugging || localImport)"

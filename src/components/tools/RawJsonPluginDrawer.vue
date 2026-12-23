@@ -225,6 +225,19 @@ const draftPreviewWarning = computed(() => {
   return parsePluginPreview(raw).ok ? '' : '预览不符合规范，提交到市场前需要修正；当前不会展示预览。'
 })
 
+/** 发现页与已安装页卡片的预览来源；两处同一插件可各自展示自己版本的预览 */
+const previewSources = computed(() => {
+  const sources = []
+  for (const item of marketItems.value) {
+    if (item?.plugin_key) sources.push({ id: `market:${item.plugin_key}`, preview: item.preview || '' })
+  }
+  for (const plugin of pluginList.value) {
+    const uid = pluginUid(plugin)
+    if (uid) sources.push({ id: `installed:${uid}`, preview: plugin.preview || '' })
+  }
+  return sources
+})
+
 const marketCount = computed(() => marketTotal.value || marketItems.value.length)
 const hasActiveFilter = computed(() => Boolean(marketCategory.value || marketTag.value))
 const filterValue = computed(() => {
@@ -1198,8 +1211,9 @@ async function submitPlugin(plugin) {
   />
 
   <RawJsonPluginPreviewOverlay
-    :plugins="marketItems"
-    :enabled="showPluginDrawer && pluginTab === 'discover'"
+    :sources="previewSources"
+    :enabled="showPluginDrawer && (pluginTab === 'discover' || pluginTab === 'installed')"
+    :tab="pluginTab"
   />
 </template>
 
