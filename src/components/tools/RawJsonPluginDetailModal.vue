@@ -159,10 +159,10 @@ function untrustAuthor() {
 
     <template #footer>
       <div class="app-modal-actions">
-        <AppButton v-if="trustedAuthor" variant="outline" size="sm" @click="untrustAuthor">
+        <AppButton v-if="trustedAuthor" variant="outline" @click="untrustAuthor">
           取消信任
         </AppButton>
-        <AppButton :variant="trustedAuthor ? 'solid' : 'outline'" size="sm" @click="close">
+        <AppButton :variant="trustedAuthor ? 'solid' : 'outline'" @click="close">
           关闭
         </AppButton>
       </div>

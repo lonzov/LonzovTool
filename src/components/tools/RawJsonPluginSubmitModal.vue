@@ -327,8 +327,8 @@ async function doSubmit() {
       <p class="ps-state-title">登录后才能提交插件</p>
       <p class="ps-state-desc">提交需要登录账号；市场只展示账号昵称，不展示邮箱。没有账号可以注册，注册需要邮箱验证。</p>
       <div class="ps-state-actions">
-        <AppButton variant="solid" size="sm" @click="goLogin">去登录</AppButton>
-        <AppButton variant="outline" size="sm" @click="closePluginSubmit">稍后再说</AppButton>
+        <AppButton variant="solid" @click="goLogin">去登录</AppButton>
+        <AppButton variant="outline" @click="closePluginSubmit">稍后再说</AppButton>
       </div>
     </div>
 
@@ -336,8 +336,8 @@ async function doSubmit() {
       <p class="ps-state-title">暂时无法打开提交窗口</p>
       <p class="ps-state-desc">{{ submitErrorText || '请稍后重试' }}</p>
       <div class="ps-state-actions">
-        <AppButton variant="outline" size="sm" @click="retryAccess">重试</AppButton>
-        <AppButton variant="text" size="sm" @click="closePluginSubmit">关闭</AppButton>
+        <AppButton variant="outline" @click="retryAccess">重试</AppButton>
+        <AppButton variant="text" @click="closePluginSubmit">关闭</AppButton>
       </div>
     </div>
 
@@ -478,16 +478,15 @@ async function doSubmit() {
 
     <template #footer>
       <div v-if="viewState === 'banned'" class="app-modal-actions">
-        <AppButton variant="solid" size="sm" @click="closePluginSubmit">知道了</AppButton>
+        <AppButton variant="solid" @click="closePluginSubmit">知道了</AppButton>
       </div>
       <div v-else-if="viewState === 'checking'" class="app-modal-actions">
-        <AppButton variant="outline" size="sm" @click="closePluginSubmit">取消</AppButton>
+        <AppButton variant="outline" @click="closePluginSubmit">取消</AppButton>
       </div>
       <div v-else-if="viewState === 'ready'" class="app-modal-actions">
-        <AppButton variant="outline" size="sm" @click="closePluginSubmit">取消</AppButton>
+        <AppButton variant="outline" @click="closePluginSubmit">取消</AppButton>
         <AppButton
           variant="solid"
-          size="sm"
           :disabled="!canSubmit"
           :loading="submitBusy"
           @click="doSubmit"

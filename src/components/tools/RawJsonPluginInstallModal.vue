@@ -157,7 +157,6 @@ onBeforeUnmount(stopTrustCountdown)
       <div class="app-modal-actions">
         <AppButton
           variant="outline"
-          size="sm"
           :progress="trustProgress"
           :countdown="trustCountdown"
           :disabled="trustDelayActive"
@@ -167,7 +166,6 @@ onBeforeUnmount(stopTrustCountdown)
         </AppButton>
         <AppButton
           variant="solid"
-          size="sm"
           @click="confirmInstall"
         >
           安装

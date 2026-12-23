@@ -342,7 +342,7 @@ onBeforeUnmount(() => {
       <p class="run-empty-desc">
         {{ pluginList.length ? '在插件抽屉的已安装列表里启用一个插件，再回来生成。' : '导入插件包后，就能在这里配置参数并生成内容。' }}
       </p>
-      <AppButton variant="outline" size="sm" @click="goInstall">
+      <AppButton variant="outline" @click="goInstall">
         {{ pluginList.length ? '去启用' : '前往安装' }}
       </AppButton>
     </div>
@@ -468,13 +468,12 @@ onBeforeUnmount(() => {
 
     <template #footer>
       <div class="app-modal-actions">
-        <AppButton variant="outline" size="sm" @click="closeRun">
+        <AppButton variant="outline" @click="closeRun">
           {{ previewKind === 'display' ? '关闭' : '取消' }}
         </AppButton>
         <AppButton
           v-if="previewKind !== 'display'"
           variant="solid"
-          size="sm"
           :disabled="!currentPlugin || hasFormError"
           :loading="generating"
           @click="doGenerate"
