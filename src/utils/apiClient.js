@@ -121,12 +121,21 @@ export function createApiClient(options = {}) {
     }
 
     const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), callTimeout ?? timeoutMs)
+    let timedOut = false
+    const timer = setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, callTimeout ?? timeoutMs)
 
     let response
     try {
       response = await fetch(path, { ...fetchOptions, method, headers, signal: controller.signal })
     } catch {
+      // 超时主动 abort 与网络不可达落到同一个 catch，但提示与排查方向不同
+      if (timedOut) {
+        reportRequestFailure({ path, method, code: 'timeout' })
+        throw new ApiError('timeout', '请求超时，请稍后重试')
+      }
       // 主动 abort 与服务端不可达都落到这里，对用户是同一件事：这次请求没发出去
       const offline = typeof navigator !== 'undefined' && navigator.onLine === false
       const code = offline ? 'offline' : 'network_error'

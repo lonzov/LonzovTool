@@ -1,10 +1,28 @@
 <script setup>
-import { computed } from 'vue'
-import { NIcon } from 'naive-ui'
-import { PuzzlePiece24Filled } from '@vicons/fluent'
+import { computed, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { NCollapseTransition, NIcon, useMessage } from 'naive-ui'
+import {
+  ArrowDownload24Regular,
+  ChevronDown24Regular,
+  ChevronUp24Regular,
+  Copy24Regular,
+  Document24Regular,
+  Folder24Regular,
+  Key24Regular,
+  PuzzlePiece24Filled,
+  ShieldCheckmark24Regular,
+  Tag24Regular,
+} from '@vicons/fluent'
 import AppButton from '../ui/AppButton.vue'
 import AppModal from '../ui/AppModal.vue'
+import MarkdownRenderer from '../MarkdownRenderer.vue'
+import RawJsonPluginErrorNotice from './RawJsonPluginErrorNotice.vue'
 import { avatarDataUri } from '../../account/avatar.js'
+import { accountFetch } from '../../account/accountRequest.js'
+import { useFeedbackDrawer } from '../../composables/useFeedbackDrawer.js'
+import { copyText } from '../../utils/clipboard.js'
+import { buildPluginErrorFeedback, classifyPluginError } from '../../utils/pluginErrors.js'
 import { PLUGIN_LICENSE_MAP } from '../../utils/pluginRuntime.js'
 import { isTrustedPluginAuthor, pluginAuthorUid, untrustPluginAuthor } from '../../utils/pluginTrust.js'
 
@@ -14,12 +32,18 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['update:show'])
+const route = useRoute()
+const message = useMessage()
+const { openFeedbackDrawer } = useFeedbackDrawer()
 
 const target = computed(() => (props.plugin && typeof props.plugin === 'object' ? props.plugin : {}))
 const name = computed(() => String(target.value.name || '').trim() || '未命名插件')
 const author = computed(() => String(target.value.author || '').trim() || '未署名')
 const version = computed(() => String(target.value.version || '').trim())
 const category = computed(() => String(target.value.category || '').trim())
+const pluginIdLabel = computed(() => String(
+  target.value.plugin_key || target.value.uid || target.value.id || '',
+).trim())
 const authorUid = computed(() => pluginAuthorUid(target.value))
 const authorAvatar = computed(() => avatarDataUri(authorUid.value, 28))
 const trustedAuthor = computed(() => isTrustedPluginAuthor(target.value))
@@ -70,6 +94,93 @@ const bytesLabel = computed(() => {
 const hasDownloads = computed(() => target.value.downloads !== undefined && target.value.downloads !== null)
 const downloadsLabel = computed(() => (Number(target.value.downloads) || 0).toLocaleString('zh-CN'))
 
+const hasChangelog = computed(() => Boolean(
+  target.value.has_changelog || target.value.changelog || target.value.changelogPath,
+))
+const changelogOpen = ref(false)
+const changelogLoading = ref(false)
+const changelogLoaded = ref(false)
+const changelogText = ref('')
+const changelogError = ref('')
+const changelogErrorCode = ref('')
+const changelogErrorInfo = computed(() => classifyPluginError(
+  { code: changelogErrorCode.value, message: changelogError.value },
+  '读取更新日志失败',
+))
+
+function changelogEndpoint() {
+  const key = String(target.value.plugin_key || target.value.uid || '')
+  const [ownerUid, ...rest] = key.split('/')
+  const localId = rest.join('/')
+  if (!ownerUid || !localId) return ''
+  const query = version.value ? `?v=${encodeURIComponent(version.value)}` : ''
+  return `/api/v1/plugins/${encodeURIComponent(ownerUid)}/${encodeURIComponent(localId)}/changelog${query}`
+}
+
+async function loadChangelog() {
+  if (changelogLoading.value) return
+  const local = String(target.value.changelog || '')
+  if (local) {
+    changelogText.value = local
+    changelogLoaded.value = true
+    changelogError.value = ''
+    changelogErrorCode.value = ''
+    return
+  }
+  const endpoint = changelogEndpoint()
+  if (!endpoint) {
+    changelogText.value = ''
+    changelogLoaded.value = true
+    return
+  }
+  changelogLoading.value = true
+  changelogError.value = ''
+  changelogErrorCode.value = ''
+  try {
+    const payload = await accountFetch(endpoint, { timeoutMs: 10_000 })
+    changelogText.value = String(payload?.changelog || '')
+    changelogLoaded.value = true
+  } catch (error) {
+    changelogError.value = error?.message || '读取更新日志失败'
+    changelogErrorCode.value = error?.code || ''
+  } finally {
+    changelogLoading.value = false
+  }
+}
+
+function toggleChangelog() {
+  changelogOpen.value = !changelogOpen.value
+  if (changelogOpen.value && !changelogLoaded.value) loadChangelog()
+}
+
+function feedbackChangelogError() {
+  openFeedbackDrawer(buildPluginErrorFeedback({
+    action: '读取更新日志',
+    error: { code: changelogErrorCode.value, message: changelogError.value },
+    plugin: target.value,
+    pagePath: route.fullPath,
+  }))
+}
+
+watch(
+  () => [props.show, pluginIdLabel.value, version.value],
+  () => {
+    changelogOpen.value = false
+    changelogLoading.value = false
+    changelogLoaded.value = false
+    changelogText.value = ''
+    changelogError.value = ''
+    changelogErrorCode.value = ''
+  },
+)
+
+async function copyPluginId() {
+  if (!pluginIdLabel.value) return
+  const copied = await copyText(pluginIdLabel.value)
+  if (copied) message.success('已复制插件 ID')
+  else message.error('复制失败，请手动复制')
+}
+
 function close() {
   emit('update:show', false)
 }
@@ -118,31 +229,59 @@ function untrustAuthor() {
       </div>
 
       <dl class="pd-facts">
-        <div class="pd-fact">
-          <dt>分类</dt>
-          <dd>{{ category || '未分类' }}</dd>
-        </div>
-        <div v-if="tags.length" class="pd-fact">
-          <dt>标签</dt>
-          <dd class="pd-tags">
+        <dt class="pd-fact-label">
+          <NIcon :component="Key24Regular" :size="16" class="pd-fact-icon" />
+          <span>插件 ID</span>
+        </dt>
+        <dd class="pd-fact-value pd-id-value">
+          <span class="pd-id-text">{{ pluginIdLabel || '—' }}</span>
+          <AppButton
+            v-if="pluginIdLabel"
+            class="pd-id-copy"
+            variant="outline"
+            size="xs"
+            icon-only
+            :icon="Copy24Regular"
+            label="复制插件 ID"
+            @click="copyPluginId"
+          />
+        </dd>
+        <dt class="pd-fact-label">
+          <NIcon :component="Folder24Regular" :size="16" class="pd-fact-icon" />
+          <span>分类</span>
+        </dt>
+        <dd class="pd-fact-value">{{ category || '未分类' }}</dd>
+        <template v-if="tags.length">
+          <dt class="pd-fact-label">
+            <NIcon :component="Tag24Regular" :size="16" class="pd-fact-icon" />
+            <span>标签</span>
+          </dt>
+          <dd class="pd-fact-value pd-tags">
             <span v-for="tag in tags" :key="tag" class="pd-tag">{{ tag }}</span>
           </dd>
-        </div>
-        <div class="pd-fact">
-          <dt>开源声明</dt>
-          <dd>
-            <span>{{ licenseInfo ? licenseInfo.label : '未声明' }}</span>
-            <span v-if="licenseInfo" class="pd-license-desc">{{ licenseInfo.description }}</span>
-          </dd>
-        </div>
-        <div v-if="bytesLabel" class="pd-fact">
-          <dt>体积</dt>
-          <dd>{{ bytesLabel }}</dd>
-        </div>
-        <div v-if="hasDownloads" class="pd-fact">
-          <dt>下载</dt>
-          <dd>{{ downloadsLabel }} 次</dd>
-        </div>
+        </template>
+        <dt class="pd-fact-label">
+          <NIcon :component="ShieldCheckmark24Regular" :size="16" class="pd-fact-icon" />
+          <span>开源声明</span>
+        </dt>
+        <dd class="pd-fact-value">
+          <span>{{ licenseInfo ? licenseInfo.label : '未声明' }}</span>
+          <span v-if="licenseInfo" class="pd-license-desc">{{ licenseInfo.description }}</span>
+        </dd>
+        <template v-if="bytesLabel">
+          <dt class="pd-fact-label">
+            <NIcon :component="Document24Regular" :size="16" class="pd-fact-icon" />
+            <span>体积</span>
+          </dt>
+          <dd class="pd-fact-value">{{ bytesLabel }}</dd>
+        </template>
+        <template v-if="hasDownloads">
+          <dt class="pd-fact-label">
+            <NIcon :component="ArrowDownload24Regular" :size="16" class="pd-fact-icon" />
+            <span>下载</span>
+          </dt>
+          <dd class="pd-fact-value">{{ downloadsLabel }} 次</dd>
+        </template>
       </dl>
 
       <section v-if="showSummary" class="pd-section">
@@ -154,6 +293,42 @@ function untrustAuthor() {
         <h4 class="pd-section-title">详细说明</h4>
         <p v-if="descriptionText" class="pd-description">{{ descriptionText }}</p>
         <p v-else class="pd-description pd-description--empty">这个插件没有填写详细说明。</p>
+      </section>
+
+      <section v-if="hasChangelog" class="pd-section pd-changelog-section">
+        <button
+          type="button"
+          class="pd-collapse-toggle"
+          :aria-expanded="changelogOpen"
+          aria-controls="pd-changelog-panel"
+          @click="toggleChangelog"
+        >
+          <span>更新日志</span>
+          <NIcon
+            :component="changelogOpen ? ChevronUp24Regular : ChevronDown24Regular"
+            :size="16"
+            class="pd-collapse-arrow"
+          />
+        </button>
+        <NCollapseTransition :show="changelogOpen">
+          <div id="pd-changelog-panel" class="pd-changelog-panel">
+            <p v-if="changelogLoading" class="pd-changelog-state">正在读取更新日志…</p>
+            <RawJsonPluginErrorNotice
+              v-else-if="changelogError"
+              :message="changelogErrorInfo.message"
+              @retry="loadChangelog"
+              @feedback="feedbackChangelogError"
+            />
+            <MarkdownRenderer
+              v-else-if="changelogText"
+              class="pd-changelog-md"
+              :raw="changelogText"
+              :allow-html="false"
+              :allow-remote-images="false"
+            />
+            <p v-else class="pd-changelog-state">这个版本没有填写更新日志。</p>
+          </div>
+        </NCollapseTransition>
       </section>
     </div>
 
@@ -259,9 +434,11 @@ function untrustAuthor() {
 .pd-dot { flex-shrink: 0; }
 
 .pd-facts {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  column-gap: 10px;
+  row-gap: 8px;
   margin: 0;
   padding: 12px 14px;
   border: 1px solid var(--border);
@@ -269,34 +446,42 @@ function untrustAuthor() {
   background: var(--muted);
   transition: background-color 0.4s ease, border-color 0.4s ease;
 }
-.pd-fact {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  min-width: 0;
-}
-.pd-fact dt {
-  flex: none;
-  width: 4.5em;
+.pd-fact-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
   font-size: 0.8125rem;
   line-height: 1.7;
   color: var(--muted-foreground);
   transition: color 0.4s ease;
 }
-.pd-fact dd {
+.pd-fact-icon {
+  flex: none;
+  color: var(--muted-foreground);
+  transition: color 0.4s ease;
+}
+.pd-fact-value {
   display: flex;
-  flex: 1;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 6px;
   min-width: 0;
   margin: 0;
   font-size: 0.875rem;
-  line-height: 1.7;
+  line-height: 1.6;
   color: var(--foreground);
   word-break: break-word;
   transition: color 0.4s ease;
 }
+.pd-id-value { justify-content: space-between; gap: 10px; }
+.pd-id-text {
+  min-width: 0;
+  font-family: 'SF Mono', 'Cascadia Code', 'Consolas', monospace;
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+.pd-id-copy { flex: none; }
 .pd-license-desc {
   flex-basis: 100%;
   font-size: 0.8125rem;
@@ -350,5 +535,53 @@ function untrustAuthor() {
 }
 .pd-description--empty {
   color: var(--muted-foreground);
+}
+
+.pd-changelog-section {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  transition: border-color 0.4s ease;
+}
+.pd-collapse-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--foreground);
+  text-align: left;
+  cursor: pointer;
+  transition: color 0.2s ease;
+}
+.pd-collapse-toggle:hover { color: var(--muted-foreground); }
+.pd-collapse-toggle:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+.pd-collapse-arrow {
+  flex: none;
+  color: var(--muted-foreground);
+  transition: color 0.2s ease;
+}
+.pd-changelog-panel { padding-top: 10px; }
+.pd-changelog-md {
+  --typeset-size: 0.875rem;
+  --typeset-leading: 1.7;
+}
+.pd-changelog-state {
+  margin: 0;
+  padding: 2px 0;
+  font-size: 0.875rem;
+  line-height: 1.7;
+  color: var(--muted-foreground);
+  transition: color 0.4s ease;
 }
 </style>

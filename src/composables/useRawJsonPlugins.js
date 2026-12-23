@@ -3,7 +3,7 @@ import { parsePluginFile } from '../utils/pluginPackage.js'
 import {
   buildDefaultOptions, compareVersions, normalizeGeneratedResult, runPlugin,
 } from '../utils/pluginRuntime.js'
-import { applyPluginStorageWrites, loadPluginStorage } from '../utils/pluginPersistence.js'
+import { applyPluginStorageWrites, clearPluginStorage, loadPluginStorage } from '../utils/pluginPersistence.js'
 import {
   colorsMaterial, colorsStandard, data, lastAddedEl, pushUndo, stopInlineEdit, triggerSave,
   validateElement,
@@ -299,8 +299,16 @@ export async function uninstallPlugin(id) {
     const store = await getStore()
     if (store) {
       await store.removeItem(PREFIX_META + uid)
-      await store.removeItem(PREFIX_DATA + uid)
+      try {
+        await store.removeItem(PREFIX_DATA + uid)
+      } catch (error) {
+        // 源码删除失败时恢复元信息，保持插件仍可运行，避免半卸载留下孤儿数据
+        await store.setItem(PREFIX_META + uid, toStorable(target)).catch(() => {})
+        throw error
+      }
     }
+    // IndexedDB 清理成功后再清字段值与 input.storage；失败时保留数据并重新读取存储
+    clearPluginStorage(uid)
   } catch { persisted = false }
   // 落盘失败时内存已先删：回读存储，别让界面与磁盘状态长期不一致
   if (!persisted) await initPluginStore()

@@ -2,11 +2,14 @@
 import { ref } from 'vue'
 
 const showFeedbackDrawer = ref(false)
+/** 从错误提示进入时携带的预填内容；由反馈抽屉读取后清空 */
+const feedbackPrefill = ref(null)
 
 export function useFeedbackDrawer() {
-  function openFeedbackDrawer() {
+  function openFeedbackDrawer(prefill = null) {
+    feedbackPrefill.value = prefill && typeof prefill === 'object' ? prefill : null
     showFeedbackDrawer.value = true
   }
 
-  return { showFeedbackDrawer, openFeedbackDrawer }
+  return { showFeedbackDrawer, feedbackPrefill, openFeedbackDrawer }
 }

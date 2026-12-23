@@ -82,7 +82,7 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
 const QQ_PATTERN = /^\d{5,12}$/
 
 const route = useRoute()
-const { showFeedbackDrawer } = useFeedbackDrawer()
+const { showFeedbackDrawer, feedbackPrefill } = useFeedbackDrawer()
 
 const formRef = ref(null)
 const message = useMessage()
@@ -315,6 +315,26 @@ function restoreDraft() {
     if (typeof value === 'string') form[key] = value
   }
   if (!KIND_OPTIONS.some((option) => option.value === form.kind)) form.kind = 'bug'
+}
+
+/** 从插件错误条进入时带入操作与错误摘要；保留用户已有草稿正文并前置新信息 */
+function applyPrefill() {
+  const prefill = feedbackPrefill.value
+  feedbackPrefill.value = null
+  if (!prefill || typeof prefill !== 'object') return
+  if (KIND_OPTIONS.some((option) => option.value === prefill.kind)) form.kind = prefill.kind
+  if (typeof prefill.title === 'string' && prefill.title.trim()) {
+    form.title = prefill.title.trim().slice(0, 100)
+  }
+  if (typeof prefill.pagePath === 'string' && prefill.pagePath.trim()) {
+    form.pagePath = prefill.pagePath.trim().slice(0, 200)
+  }
+  if (typeof prefill.detail === 'string' && prefill.detail.trim()) {
+    const incoming = prefill.detail.trim()
+    const existing = form.detail.trim()
+    form.detail = (existing && existing !== incoming ? `${incoming}\n\n${existing}` : incoming).slice(0, 2000)
+  }
+  nextTick(() => formRef.value?.restoreValidation())
 }
 
 watch(form, scheduleSave, { deep: true })
@@ -639,6 +659,7 @@ function prepareOnOpen() {
     draftRestored = true
     restoreDraft()
   }
+  applyPrefill()
   if (!captchaSetupStarted) {
     captchaSetupStarted = true
     setupCaptcha()
@@ -686,6 +707,7 @@ onBeforeUnmount(() => {
     :show="showFeedbackDrawer"
     title="建议反馈"
     :width="640"
+    :z-index="2400"
     :desktop-style="DESKTOP_STYLE"
     :body-content-style="{ padding: '0' }"
     @update:show="showFeedbackDrawer = $event"

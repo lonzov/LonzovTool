@@ -1,20 +1,23 @@
 <script setup>
 import { computed, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import {
   NCascader, NCollapseTransition, NDrawer, NDrawerContent, NDropdown, NIcon, NInput,
   NPagination, NSkeleton, NTabPane, NTabs, NTooltip, useMessage,
 } from 'naive-ui'
 import {
   ArrowClockwise24Regular, ArrowImport24Regular, ArrowSync16Regular, ChevronDown16Regular,
-  ChevronUp16Regular, CloudArrowDown24Regular, Dismiss16Regular, Document16Regular,
+  ChevronUp16Regular, Dismiss16Regular, Document16Regular,
   ErrorCircle16Regular, Filter24Regular, FolderOpen16Regular, Info16Regular,
   QuestionCircle16Regular, Sparkle24Regular, Warning16Regular,
 } from '@vicons/fluent'
 import AppButton from '../ui/AppButton.vue'
+import RawJsonPluginBatchUpdateModal from './RawJsonPluginBatchUpdateModal.vue'
 import RawJsonPluginCard from './RawJsonPluginCard.vue'
 import RawJsonPluginBetaModal from './RawJsonPluginBetaModal.vue'
 import RawJsonPluginChangelogModal from './RawJsonPluginChangelogModal.vue'
 import RawJsonPluginDetailModal from './RawJsonPluginDetailModal.vue'
+import RawJsonPluginErrorNotice from './RawJsonPluginErrorNotice.vue'
 import RawJsonPluginInstallModal from './RawJsonPluginInstallModal.vue'
 import { confirmDialog } from '../../composables/useConfirm.js'
 import { useFeedbackDrawer } from '../../composables/useFeedbackDrawer.js'
@@ -22,6 +25,7 @@ import { useMobileSheet } from '../../composables/useMobileSheet.js'
 import { compareVersions } from '../../utils/pluginRuntime.js'
 import { buildPluginZip, downloadBlob } from '../../utils/pluginZip.js'
 import { isTrustedPluginAuthor, trustPluginAuthor } from '../../utils/pluginTrust.js'
+import { buildPluginErrorFeedback, classifyPluginError } from '../../utils/pluginErrors.js'
 import {
   pluginList, pluginLoadError, pluginLoaded, pluginLoading, pluginTab, pluginDraft, pluginImportError,
   pluginInstalling, showPluginDrawer, pluginStorageFallback, clearPluginDraft, closePluginDrawer,
@@ -34,7 +38,7 @@ import {
   loadMarketPage,
   MARKET_PAGE_SIZE, marketActionFor,
   marketCategories, marketCategory, marketEntryForInstalled, marketError, marketItems, marketLoaded,
-  marketLoading, marketPage, marketQuery, marketTag, marketTags, marketTotal,
+  marketErrorCode, marketLoading, marketPage, marketQuery, marketTag, marketTags, marketTotal,
   marketUpdates, openPluginSubmit, refreshMarket as refreshMarketVersion,
 } from '../../composables/useRawJsonPluginMarket.js'
 import { accountFetch } from '../../account/accountRequest.js'
@@ -49,11 +53,17 @@ const props = defineProps({
 })
 
 const message = useMessage()
+const route = useRoute()
 const { openFeedbackDrawer } = useFeedbackDrawer()
 const fileInput = ref(null)
 const dragActive = ref(false)
 const installingId = ref('')
 const checkingUpdates = ref(false)
+const batchUpdating = ref(false)
+const batchProgress = ref({ done: 0, total: 0 })
+const showBatchUpdateModal = ref(false)
+const batchUpdateTargets = ref([])
+const actionError = ref(null)
 const debugExpanded = ref(false)
 const installTarget = ref(null)
 const showInstallModal = ref(false)
@@ -88,6 +98,60 @@ const installedCountLabel = computed(() => {
   if (pluginList.value.length) return `共 ${pluginList.value.length} 个插件`
   return pluginLoaded.value ? '尚未安装插件' : ''
 })
+const marketErrorInfo = computed(() => classifyPluginError(
+  { code: marketErrorCode.value, message: marketError.value },
+  '暂时无法访问插件市场',
+))
+const updateAllLabel = computed(() => {
+  if (!batchUpdating.value) return '全部更新'
+  const { done, total } = batchProgress.value
+  return total ? `更新中 ${Math.min(done + 1, total)}/${total}` : '更新中…'
+})
+
+function clearActionError() {
+  actionError.value = null
+}
+
+/** 市场操作失败的统一出口：错误条同时保存重试动作与反馈预填 */
+function setMarketActionError(error, { action, plugin = null, plugins = [], retry = null, summary = '' } = {}) {
+  const info = classifyPluginError(error, `${action || '操作'}失败，请稍后重试`)
+  actionError.value = {
+    message: summary ? `${summary}：${info.message}` : info.message,
+    retry,
+    feedback: buildPluginErrorFeedback({
+      action: action || '插件市场操作',
+      error,
+      plugin,
+      plugins,
+      pagePath: route.fullPath,
+    }),
+  }
+}
+
+function retryActionError() {
+  const retry = actionError.value?.retry
+  if (!retry) return
+  clearActionError()
+  retry()
+}
+
+function feedbackActionError() {
+  const prefill = actionError.value?.feedback
+  if (!prefill) return
+  openFeedbackDrawer(prefill)
+}
+
+function retryMarketError() {
+  loadMarketPage({ page: marketPage.value || 1, writeCache: false }).catch(() => {})
+}
+
+function feedbackMarketError() {
+  openFeedbackDrawer(buildPluginErrorFeedback({
+    action: '加载插件市场',
+    error: { code: marketErrorCode.value, message: marketError.value },
+    pagePath: route.fullPath,
+  }))
+}
 
 const debugStatusLabel = computed(() => {
   const status = debugBinding.value?.status
@@ -428,7 +492,7 @@ function isDebuggingPlugin(plugin) {
 async function doRemove(plugin) {
   const confirmed = await confirmDialog({
     title: '卸载插件',
-    message: `卸载「${plugin.name}」？卸载后已生成的内容不受影响。`,
+    message: `卸载「${plugin.name}」？卸载后已生成的内容不受影响，插件的本地数据（参数与存储）会一并清除。`,
     confirmText: '卸载',
     danger: true,
   })
@@ -459,12 +523,19 @@ async function togglePlugin(plugin, enabled) {
 }
 
 async function runMarketInstall(item) {
+  const isUpdate = marketActionFor(item) === 'update'
   installingId.value = item.plugin_key
+  clearActionError()
   try {
     const { meta } = await installMarketPlugin(item)
-    message.success(`已安装「${meta.name}」v${meta.version}`)
+    message.success(isUpdate ? `已更新「${meta.name}」到 v${meta.version}` : `已安装「${meta.name}」v${meta.version}`)
+    if (isUpdate && item.has_changelog) openChangelog(item)
   } catch (error) {
-    message.error(error?.message || '安装失败，请稍后重试')
+    setMarketActionError(error, {
+      action: isUpdate ? '更新插件' : '安装插件',
+      plugin: item,
+      retry: () => { runMarketInstall(item) },
+    })
   } finally {
     installingId.value = ''
   }
@@ -496,30 +567,89 @@ async function updateInstalledPlugin(plugin) {
   const uid = pluginUid(plugin)
   const remote = marketUpdates.value.get(uid)
   if (!remote) return
-  const confirmed = await confirmDialog({
-    title: '更新插件',
-    message: `把「${plugin.name}」从 v${plugin.version} 更新到 v${remote.version}？`,
-    confirmText: '更新',
-  })
-  if (!confirmed) return
-  installingId.value = uid
+  await runMarketInstall(remote)
+}
+
+function collectUpdatablePlugins() {
+  return pluginList.value
+    .map(plugin => marketUpdates.value.get(pluginUid(plugin)))
+    .filter(Boolean)
+}
+
+function openBatchUpdateModal() {
+  if (batchUpdating.value || checkingUpdates.value) return
+  const targets = collectUpdatablePlugins()
+  if (!targets.length) return
+  batchUpdateTargets.value = targets
+  showBatchUpdateModal.value = true
+}
+
+function onBatchUpdateShowChange(visible) {
+  showBatchUpdateModal.value = visible
+}
+
+async function onBatchUpdateConfirm() {
+  const targets = batchUpdateTargets.value.slice()
+  showBatchUpdateModal.value = false
+  await runUpdateBatch(targets)
+}
+
+async function runUpdateBatch(targets) {
+  if (batchUpdating.value || !targets.length) return
+  batchUpdating.value = true
+  clearActionError()
+  let updated = 0
+  const failures = []
   try {
-    const { meta } = await installMarketPlugin(remote)
-    message.success(`已更新「${meta.name}」到 v${meta.version}`)
-  } catch (error) {
-    message.error(error?.message || '更新失败，请稍后重试')
+    for (let index = 0; index < targets.length; index++) {
+      const item = targets[index]
+      batchProgress.value = { done: index, total: targets.length }
+      installingId.value = item.plugin_key
+      try {
+        await installMarketPlugin(item)
+        updated += 1
+      } catch (error) {
+        failures.push({ ...item, error })
+      } finally {
+        installingId.value = ''
+      }
+    }
   } finally {
-    installingId.value = ''
+    batchUpdating.value = false
+    batchProgress.value = { done: 0, total: 0 }
   }
+  if (updated) message.success(`已更新 ${updated} 个插件`)
+  if (failures.length) {
+    const summary = `${failures.length} 个插件更新失败${updated ? `（已更新 ${updated} 个）` : ''}`
+    setMarketActionError(failures[0].error, {
+      action: '批量更新插件',
+      plugins: failures,
+      summary,
+      retry: () => {
+        const retryTargets = failures.map((item) => {
+          const target = { ...item }
+          delete target.error
+          return target
+        })
+        runUpdateBatch(retryTargets)
+      },
+    })
+    return
+  }
+  if (targets.length === 1 && targets[0].has_changelog) openChangelog(targets[0])
 }
 
 async function refreshMarket() {
   cancelSearchTimer()
+  clearActionError()
   try {
     const result = await refreshMarketVersion()
     if (!result.changed && !result.stale) message.success('已是最新版本')
   } catch (error) {
-    message.error(error?.message || '刷新失败，请稍后重试')
+    // 列表请求失败已写入 marketError；只有它没拿到错误时才落到通用操作错误条
+    if (!marketError.value) {
+      setMarketActionError(error, { action: '刷新插件市场', retry: refreshMarket })
+    }
   }
 }
 
@@ -569,17 +699,23 @@ async function downloadPlugin(plugin) {
     downloadBlob(blob, `${plugin.id}-${plugin.version}.zip`)
     message.success(`已下载「${plugin.name}」插件包`)
   } catch (error) {
-    message.error(error?.message || '下载插件包失败，请稍后重试')
+    setMarketActionError(error, {
+      action: '下载插件包',
+      plugin,
+      retry: () => { downloadPlugin(plugin) },
+    })
   }
 }
 
 async function checkUpdates() {
+  if (checkingUpdates.value || batchUpdating.value) return
   checkingUpdates.value = true
+  clearActionError()
   try {
     const count = await checkMarketUpdates()
     message.success(count ? `发现 ${count} 个可更新插件` : '所有插件都是最新版本')
   } catch (error) {
-    message.error(error?.message || '检查更新失败，请稍后重试')
+    setMarketActionError(error, { action: '检查插件更新', retry: checkUpdates })
   } finally {
     checkingUpdates.value = false
   }
@@ -604,6 +740,13 @@ async function submitPlugin(plugin) {
     @update:show="onShowChange"
   >
     <NDrawerContent :native-scrollbar="false" closable title="插件 (beta)" :header-style="sheetHeaderStyle">
+      <div v-if="actionError" class="plugin-action-error">
+        <RawJsonPluginErrorNotice
+          :message="actionError.message"
+          @retry="retryActionError"
+          @feedback="feedbackActionError"
+        />
+      </div>
       <NTabs v-model:value="pluginTab" type="line" animated class="plugin-tabs">
         <NTabPane name="discover" tab="发现">
           <div class="plugin-section">
@@ -659,7 +802,12 @@ async function submitPlugin(plugin) {
               </div>
             </div>
 
-            <p v-if="marketError" class="plugin-note">{{ marketError }}</p>
+            <RawJsonPluginErrorNotice
+              v-if="marketError"
+              :message="marketErrorInfo.message"
+              @retry="retryMarketError"
+              @feedback="feedbackMarketError"
+            />
 
             <div v-if="marketLoading" class="plugin-grid" aria-busy="true" aria-label="正在加载插件">
               <article v-for="n in MARKET_PAGE_SIZE" :key="n" class="plugin-skeleton" aria-hidden="true">
@@ -899,15 +1047,26 @@ async function submitPlugin(plugin) {
           <div class="plugin-section">
             <div class="plugin-tab-head">
               <span class="plugin-tab-count">{{ installedCountLabel }}</span>
-              <AppButton
-                variant="text"
-                size="xs"
-                :icon="CloudArrowDown24Regular"
-                :loading="checkingUpdates"
-                @click="checkUpdates"
-              >
-                检查更新
-              </AppButton>
+              <div class="plugin-tab-actions">
+                <AppButton
+                  v-if="marketUpdates.size || batchUpdating"
+                  variant="text"
+                  size="sm"
+                  :disabled="batchUpdating || checkingUpdates"
+                  @click="openBatchUpdateModal"
+                >
+                  {{ updateAllLabel }}
+                </AppButton>
+                <AppButton
+                  class="plugin-check-update-btn"
+                  variant="outline"
+                  size="sm"
+                  :disabled="checkingUpdates || batchUpdating"
+                  @click="checkUpdates"
+                >
+                  {{ checkingUpdates ? '检查中…' : '检查更新' }}
+                </AppButton>
+              </div>
             </div>
 
             <p v-if="pluginLoadError && pluginList.length" class="plugin-note plugin-note--error" role="status">
@@ -1010,6 +1169,13 @@ async function submitPlugin(plugin) {
     :plugin="installTarget"
     @update:show="onInstallModalShow"
     @confirm="onInstallConfirm"
+  />
+
+  <RawJsonPluginBatchUpdateModal
+    :show="showBatchUpdateModal"
+    :plugins="batchUpdateTargets"
+    @update:show="onBatchUpdateShowChange"
+    @confirm="onBatchUpdateConfirm"
   />
 
   <RawJsonPluginBetaModal
@@ -1353,6 +1519,14 @@ async function submitPlugin(plugin) {
   justify-content: space-between;
   gap: 8px;
 }
+.plugin-tab-actions {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+}
+.plugin-check-update-btn { border-radius: var(--radius-md); }
+.plugin-action-error { padding: 12px 24px 0; }
 .plugin-tab-count { font-size: 12px; color: var(--muted-foreground); transition: color 0.4s ease; }
 
 .plugin-grid {

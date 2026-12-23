@@ -356,7 +356,7 @@ const runLabel = computed(() => (
         >
           <AppButton
             class="plugin-card-more"
-            variant="text"
+            variant="outline"
             size="xs"
             icon-only
             :icon="MoreHorizontal20Filled"
@@ -537,7 +537,7 @@ const runLabel = computed(() => (
   display: flex;
   flex-shrink: 0;
   align-items: center;
-  gap: 2px;
+  gap: 8px;
 }
 .plugin-card-more {
   width: 25px;

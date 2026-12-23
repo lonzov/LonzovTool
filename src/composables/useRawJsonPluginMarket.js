@@ -80,6 +80,8 @@ export const marketTotal = ref(0)
 export const marketPage = ref(1)
 export const marketLoading = ref(false)
 export const marketError = ref('')
+/** 与 marketError 配套的机器可读 code，供错误条区分离线/超时 */
+export const marketErrorCode = ref('')
 export const marketLoaded = ref(false)
 /** 市场版本号：由后端在插件审核/下架/下载计数时自动递增，刷新按钮只比对它 */
 export const marketVersion = ref('')
@@ -105,9 +107,11 @@ function remoteForInstalled(plugin) {
   if (!isMarketUid(key)) return null
   // 只认完整市场标识：作者下架/撤回后应视为「来源不可用」，
   // 不能把同名不同作者的条目或本地导入当成它的新版本
-  return marketItems.value.find(item => item.plugin_key === key)
-    || updateCatalog.value.find(item => item.plugin_key === key)
-    || null
+  const listed = marketItems.value.find(item => item.plugin_key === key) || null
+  const checked = updateCatalog.value.find(item => item.plugin_key === key) || null
+  if (!listed || !checked) return checked || listed
+  // 抽屉保持打开时市场可能已发新版：检查更新拿到的目录比旧列表新，不能倒回旧版本
+  return compareVersions(checked.version, listed.version) > 0 ? checked : listed
 }
 
 /** 已安装卡片补全市场作者信息；仅市场 uid（作者uid/插件id）的插件有对应条目 */
@@ -334,20 +338,30 @@ async function requestMarketList(params) {
       signal: controller.signal,
     })
   } catch (error) {
-    throw new Error(
-      error?.name === 'AbortError'
+    const timedOut = error?.name === 'AbortError'
+    const offline = !timedOut && typeof navigator !== 'undefined' && navigator.onLine === false
+    const wrapped = new Error(
+      timedOut
         ? '请求插件市场超时，请检查网络后重试'
         : '无法连接插件市场，请检查网络后重试',
       { cause: error },
     )
+    wrapped.code = timedOut ? 'timeout' : offline ? 'offline' : 'network_error'
+    throw wrapped
   } finally {
     clearTimeout(timer)
   }
   const payload = await response.json().catch(() => null)
   if (!response.ok) {
-    throw new Error(payload?.error?.message || '暂时无法访问插件市场，请稍后重试')
+    const error = new Error(payload?.error?.message || '暂时无法访问插件市场，请稍后重试')
+    error.code = payload?.error?.code || `http_${response.status}`
+    throw error
   }
-  if (payload === null) throw new Error('插件市场返回了无法解析的内容，请稍后重试')
+  if (payload === null) {
+    const error = new Error('插件市场返回了无法解析的内容，请稍后重试')
+    error.code = 'invalid_response'
+    throw error
+  }
   return { payload, version: response.headers.get('X-Plugins-Version') || '' }
 }
 
@@ -400,6 +414,7 @@ function beginMarketRequest() {
   marketPromise = null
   marketListPromise = null
   marketError.value = ''
+  marketErrorCode.value = ''
   marketLoading.value = true
   return seq
 }
@@ -417,7 +432,10 @@ function runPageRequest(options, seq) {
     try {
       return await fetchMarketPage(options, seq)
     } catch (error) {
-      if (seq === marketRequestSeq) marketError.value = error?.message || '暂时无法访问插件市场'
+      if (seq === marketRequestSeq) {
+        marketError.value = error?.message || '暂时无法访问插件市场'
+        marketErrorCode.value = error?.code || ''
+      }
       throw error
     } finally {
       if (seq === marketRequestSeq) marketLoading.value = false
@@ -481,7 +499,10 @@ export async function fetchMarket() {
       }
       return marketItems.value
     } catch (error) {
-      if (seq === marketRequestSeq) marketError.value = error?.message || '暂时无法访问插件市场'
+      if (seq === marketRequestSeq) {
+        marketError.value = error?.message || '暂时无法访问插件市场'
+        marketErrorCode.value = error?.code || ''
+      }
       return marketItems.value
     } finally {
       if (seq === marketRequestSeq) marketLoading.value = false
@@ -532,12 +553,8 @@ async function fetchMarketCatalog() {
 /** 检查更新：拉完整目录（跨分页）后比对已安装版本 */
 export async function checkMarketUpdates() {
   marketError.value = ''
-  try {
-    await fetchMarketCatalog()
-  } catch (error) {
-    marketError.value = error?.message || '检查更新失败，请稍后重试'
-    throw error
-  }
+  marketErrorCode.value = ''
+  await fetchMarketCatalog()
   return updateCount.value
 }
 
@@ -550,12 +567,17 @@ export function marketActionFor(item) {
 
 /** 下载并安装/更新市场插件 */
 export async function installMarketPlugin(item) {
+  const packageError = (message, cause) => {
+    const error = new Error(message, cause ? { cause } : undefined)
+    error.code = 'plugin_package_incomplete'
+    return error
+  }
   // 版本号进入 URL：CDN 缓存按 URL 区分，避免市场更新后仍装到旧详情
   const detail = await accountFetch(
     `${pluginDownloadPath(item)}?v=${encodeURIComponent(item.version || '')}`,
   )
   if (!detail?.manifest || typeof detail.source !== 'string' || !detail.source.trim()) {
-    throw new Error('市场返回的插件包不完整')
+    throw packageError('市场返回的插件包不完整')
   }
   let manifest
   try {
@@ -567,9 +589,9 @@ export async function installMarketPlugin(item) {
       tags: Array.isArray(detail.tags) ? detail.tags : detail.manifest.tags,
     })
   } catch (error) {
-    throw new Error(`市场插件清单不合法：${error.message}`, { cause: error })
+    throw packageError(`市场插件清单不合法：${error.message}`, error)
   }
-  if (manifest.id !== item.plugin_id) throw new Error('市场插件清单与条目 id 不一致')
+  if (manifest.id !== item.plugin_id) throw packageError('市场插件清单与条目 id 不一致')
   // 市场包没有经过 zip 解析，本地导入的体积上限必须在这里补一份：
   // 接口异常/被篡改时前端不能把超大源码原样写进 IndexedDB
   const source = detail.source
