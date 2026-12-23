@@ -14,10 +14,12 @@ import AppButton from '../ui/AppButton.vue'
 import RawJsonPluginCard from './RawJsonPluginCard.vue'
 import RawJsonPluginChangelogModal from './RawJsonPluginChangelogModal.vue'
 import RawJsonPluginDetailModal from './RawJsonPluginDetailModal.vue'
+import RawJsonPluginInstallModal from './RawJsonPluginInstallModal.vue'
 import { confirmDialog } from '../../composables/useConfirm.js'
 import { useMobileSheet } from '../../composables/useMobileSheet.js'
 import { compareVersions } from '../../utils/pluginRuntime.js'
 import { buildPluginZip, downloadBlob } from '../../utils/pluginZip.js'
+import { isTrustedPluginAuthor, trustPluginAuthor } from '../../utils/pluginTrust.js'
 import {
   pluginList, pluginLoadError, pluginLoaded, pluginLoading, pluginTab, pluginDraft, pluginImportError,
   pluginInstalling, showPluginDrawer, pluginStorageFallback, clearPluginDraft, closePluginDrawer,
@@ -50,6 +52,8 @@ const dragActive = ref(false)
 const installingId = ref('')
 const checkingUpdates = ref(false)
 const debugExpanded = ref(false)
+const installTarget = ref(null)
+const showInstallModal = ref(false)
 let dragDepth = 0
 
 const INSTALLED_SKELETON_COUNT = 4
@@ -415,7 +419,7 @@ async function togglePlugin(plugin, enabled) {
   }
 }
 
-async function installFromMarket(item) {
+async function runMarketInstall(item) {
   installingId.value = item.plugin_key
   try {
     const { meta } = await installMarketPlugin(item)
@@ -425,6 +429,28 @@ async function installFromMarket(item) {
   } finally {
     installingId.value = ''
   }
+}
+
+function installFromMarket(item) {
+  // 信任提示只拦首次安装；更新已有插件沿用原流程，避免把更新弹窗写成「安装」
+  if (marketActionFor(item) !== 'install' || isTrustedPluginAuthor(item)) {
+    runMarketInstall(item)
+    return
+  }
+  installTarget.value = item
+  showInstallModal.value = true
+}
+
+function onInstallModalShow(value) {
+  showInstallModal.value = value
+}
+
+async function onInstallConfirm({ trust } = {}) {
+  const item = installTarget.value
+  if (!item || installingId.value) return
+  if (trust) trustPluginAuthor(item)
+  showInstallModal.value = false
+  await runMarketInstall(item)
 }
 
 async function updateInstalledPlugin(plugin) {
@@ -933,6 +959,13 @@ async function submitPlugin(plugin) {
     :show="showDetailModal"
     :plugin="detailTarget"
     @update:show="onDetailShowChange"
+  />
+
+  <RawJsonPluginInstallModal
+    :show="showInstallModal"
+    :plugin="installTarget"
+    @update:show="onInstallModalShow"
+    @confirm="onInstallConfirm"
   />
 </template>
 

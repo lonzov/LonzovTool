@@ -6,6 +6,7 @@ import AppButton from '../ui/AppButton.vue'
 import AppModal from '../ui/AppModal.vue'
 import { avatarDataUri } from '../../account/avatar.js'
 import { PLUGIN_LICENSE_MAP } from '../../utils/pluginRuntime.js'
+import { isTrustedPluginAuthor, pluginAuthorUid, untrustPluginAuthor } from '../../utils/pluginTrust.js'
 
 const props = defineProps({
   show: { type: Boolean, default: false },
@@ -19,7 +20,9 @@ const name = computed(() => String(target.value.name || '').trim() || '未命名
 const author = computed(() => String(target.value.author || '').trim() || '未署名')
 const version = computed(() => String(target.value.version || '').trim())
 const category = computed(() => String(target.value.category || '').trim())
-const authorAvatar = computed(() => avatarDataUri(target.value.author_uid, 28))
+const authorUid = computed(() => pluginAuthorUid(target.value))
+const authorAvatar = computed(() => avatarDataUri(authorUid.value, 28))
+const trustedAuthor = computed(() => isTrustedPluginAuthor(target.value))
 
 /**
  * 图标可能来自市场条目或本地存储，渲染前过滤：
@@ -70,6 +73,10 @@ const downloadsLabel = computed(() => (Number(target.value.downloads) || 0).toLo
 function close() {
   emit('update:show', false)
 }
+
+function untrustAuthor() {
+  untrustPluginAuthor(target.value)
+}
 </script>
 
 <template>
@@ -100,7 +107,8 @@ function close() {
               width="16"
               height="16"
             />
-            <span class="pd-author">{{ author }}</span>
+            <span class="pd-author" :class="{ 'pd-author--trusted': trustedAuthor }">{{ author }}</span>
+            <span v-if="trustedAuthor" class="pd-trusted-badge">已信任此作者</span>
             <template v-if="version">
               <span class="pd-dot" aria-hidden="true">·</span>
               <span>v{{ version }}</span>
@@ -151,7 +159,12 @@ function close() {
 
     <template #footer>
       <div class="app-modal-actions">
-        <AppButton variant="outline" size="sm" @click="close">关闭</AppButton>
+        <AppButton v-if="trustedAuthor" variant="outline" size="sm" @click="untrustAuthor">
+          取消信任
+        </AppButton>
+        <AppButton :variant="trustedAuthor ? 'solid' : 'outline'" size="sm" @click="close">
+          关闭
+        </AppButton>
       </div>
     </template>
   </AppModal>
@@ -225,6 +238,23 @@ function close() {
 .pd-author {
   color: var(--foreground);
   transition: color 0.4s ease;
+}
+.pd-author--trusted {
+  text-decoration-line: underline;
+  text-decoration-color: color-mix(in srgb, var(--success) 55%, transparent);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 2px;
+}
+.pd-trusted-badge {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border: 1px solid color-mix(in srgb, var(--success) 35%, transparent);
+  border-radius: var(--radius-full);
+  corner-shape: round;
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+  color: color-mix(in srgb, var(--success) 82%, var(--foreground));
+  font-size: 0.6875rem;
+  line-height: 1.5;
 }
 .pd-dot { flex-shrink: 0; }
 

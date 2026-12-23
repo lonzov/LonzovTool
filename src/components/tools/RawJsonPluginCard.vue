@@ -16,6 +16,7 @@ import {
 import AppButton from '../ui/AppButton.vue'
 import { avatarDataUri } from '../../account/avatar.js'
 import { PLUGIN_LICENSE_MAP } from '../../utils/pluginRuntime.js'
+import { isTrustedPluginAuthor } from '../../utils/pluginTrust.js'
 
 const props = defineProps({
   plugin: { type: Object, required: true },
@@ -184,6 +185,7 @@ onBeforeUnmount(() => {
 
 /** uid 派生头像；市场条目带 author_uid，旧数据没有 uid 时退回图标 */
 const authorAvatar = computed(() => avatarDataUri(props.plugin.author_uid, 28))
+const trustedAuthor = computed(() => isTrustedPluginAuthor(props.plugin))
 
 function menuIcon(component, color) {
   return () => h(NIcon, { component, size: 16, color })
@@ -280,7 +282,12 @@ const runLabel = computed(() => (
             width="14"
             height="14"
           />
-          <span class="plugin-meta-item plugin-author">{{ plugin.author || '未署名' }}</span>
+          <span
+            class="plugin-meta-item plugin-author"
+            :class="{ 'plugin-author--trusted': trustedAuthor }"
+          >
+            {{ plugin.author || '未署名' }}
+          </span>
           <span class="plugin-meta-dot" aria-hidden="true">·</span>
           <span class="plugin-meta-item plugin-version">v{{ plugin.version }}</span>
           <template v-if="bytesLabel">
@@ -311,7 +318,12 @@ const runLabel = computed(() => (
               width="14"
               height="14"
             />
-            <span class="plugin-meta-item plugin-author">{{ plugin.author || '未署名' }}</span>
+            <span
+              class="plugin-meta-item plugin-author"
+              :class="{ 'plugin-author--trusted': trustedAuthor }"
+            >
+              {{ plugin.author || '未署名' }}
+            </span>
             <template v-if="bytesLabel">
               <span class="plugin-meta-dot" aria-hidden="true">·</span>
               <span class="plugin-meta-item plugin-size">{{ bytesLabel }}</span>
@@ -591,6 +603,12 @@ const runLabel = computed(() => (
   background: var(--muted);
 }
 .plugin-author { flex-shrink: 1; }
+.plugin-author--trusted {
+  text-decoration-line: underline;
+  text-decoration-color: color-mix(in srgb, var(--success) 55%, transparent);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 2px;
+}
 .plugin-meta-item { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .plugin-meta-dot { flex-shrink: 0; }
 .plugin-meta--mobile { display: none; }
