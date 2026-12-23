@@ -775,7 +775,12 @@ async function submitPlugin(plugin) {
                       <div class="plugin-debug-info">
                         <div class="plugin-debug-title-row">
                           <span class="plugin-debug-title">本地调试</span>
-                          <NTooltip trigger="hover" placement="right" :to="true">
+                          <NTooltip
+                            trigger="hover"
+                            placement="top-start"
+                            :to="true"
+                            :content-style="{ maxWidth: 'min(240px, calc(100vw - 140px))' }"
+                          >
                             <template #trigger>
                               <NIcon :component="QuestionCircle16Regular" class="plugin-debug-help" />
                             </template>
