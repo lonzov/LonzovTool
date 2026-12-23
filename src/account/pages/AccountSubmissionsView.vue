@@ -199,34 +199,34 @@ const detailCallout = computed(() => {
   if (item.status === 'rejected') {
     const unpublished = isUnpublished(item)
     return {
-      tone: 'destructive',
+      type: 'caution',
       title: unpublished ? '已下架' : '审核未通过',
       text: item.review_note || (unpublished ? '该版本已从市场下架，修改后可重新提交审核。' : '请修改后重新提交。'),
     }
   }
   if (item.status === 'approved') {
     return {
-      tone: 'success',
+      type: 'tip',
       title: '已上架插件市场',
       text: `累计下载 ${formatCount(item.downloads)} 次`,
     }
   }
   if (item.status === 'withdrawn') {
     return {
-      tone: 'neutral',
+      type: 'note',
       title: '已撤回',
       text: '该版本已由你撤回，不再出现在市场中。',
     }
   }
   if (item.status === 'superseded') {
     return {
-      tone: 'superseded',
+      type: 'note',
       title: '已被新版本替代',
       text: '该版本已下架，历史下载数据保留。',
     }
   }
   return {
-    tone: 'warning',
+    type: 'warning',
     title: '等待审核',
     text: '提交已进入审核队列，预计 1–2 天完成。',
   }
@@ -925,37 +925,38 @@ onBeforeUnmount(() => {
       :body-content-style="{ padding: '0' }"
     >
       <div v-if="detailItem" class="detail-body">
-        <div class="detail-hero">
+        <header class="detail-hero">
           <span class="plugin-icon-tile detail-icon" :class="categoryTileClass(detailItem.category)">
             <img v-if="detailItem.icon" :src="detailItem.icon" :alt="detailItem.name" />
-            <NIcon v-else :component="categoryIcon(detailItem.category)" :size="20" />
+            <NIcon v-else :component="categoryIcon(detailItem.category)" :size="22" />
           </span>
           <div class="detail-heading">
-            <div class="detail-name-row">
-              <h2>{{ detailItem.name }}</h2>
-              <span class="status-pill" :class="`status-pill--${STATUS_TONE[detailItem.status] || 'neutral'}`">
-                {{ statusLabel(detailItem) }}
-              </span>
-            </div>
-            <p>{{ detailItem.plugin_key }} · v{{ detailItem.version }}</p>
+            <h2 class="detail-name">{{ detailItem.name }}</h2>
+            <p class="detail-ident">
+              <span class="detail-key">{{ detailItem.plugin_key }}</span>
+              <span class="detail-ident-dot" aria-hidden="true">·</span>
+              <span class="detail-version">v{{ detailItem.version }}</span>
+            </p>
           </div>
-        </div>
+        </header>
 
         <div
           v-if="detailCallout"
-          class="detail-callout"
-          :class="`detail-callout--${detailCallout.tone}`"
+          class="detail-callout md-callout"
+          :class="`md-callout--${detailCallout.type}`"
         >
-          <span class="detail-callout-dot" aria-hidden="true" />
-          <div>
-            <strong>{{ detailCallout.title }}</strong>
+          <p class="md-callout-title">
+            <span class="md-callout-dot" aria-hidden="true" />
+            <span class="md-callout-label">{{ detailCallout.title }}</span>
+          </p>
+          <div class="md-callout-body">
             <p>{{ detailCallout.text }}</p>
           </div>
         </div>
 
-        <section v-if="detailChanges.length" class="detail-section detail-review-changes">
-          <h3>审核时调整的内容</h3>
-          <p v-if="detailItem.status === 'approved'" class="detail-review-note">
+        <section v-if="detailChanges.length" class="detail-section">
+          <h3 class="detail-section-title">审核时调整的内容</h3>
+          <p v-if="detailItem.status === 'approved'" class="detail-section-note">
             市场版本以审核后内容为准，与你提交时的内容可能存在差异。
           </p>
           <ul class="review-change-list">
@@ -974,38 +975,67 @@ onBeforeUnmount(() => {
           </ul>
         </section>
 
-        <dl class="detail-meta">
-          <div><dt>分类</dt><dd>{{ detailItem.category || '—' }}</dd></div>
-          <div><dt>标签</dt><dd>{{ tagsText(detailItem) }}</dd></div>
-          <div><dt>下载</dt><dd>{{ downloadsText(detailItem) }}</dd></div>
-          <div><dt>文件大小</dt><dd>{{ formatBytes(detailItem.source_bytes) }}</dd></div>
-          <div><dt>提交时间</dt><dd>{{ formatFullTime(detailItem.created_at) }}</dd></div>
-          <div><dt>审核时间</dt><dd>{{ formatFullTime(detailItem.reviewed_at) }}</dd></div>
-          <div v-if="shortSha(detailItem.source_sha256)">
-            <dt>源码哈希</dt>
-            <dd class="detail-hash" :title="detailItem.source_sha256">{{ shortSha(detailItem.source_sha256) }}</dd>
-          </div>
-          <div v-if="detailManifest?.name">
-            <dt>清单名称</dt><dd>{{ detailManifest.name }}</dd>
-          </div>
-          <div v-if="detailManifest?.version">
-            <dt>清单版本</dt><dd>v{{ detailManifest.version }}</dd>
-          </div>
-        </dl>
-
         <section v-if="detailItem.summary" class="detail-section">
-          <h3>简介</h3>
-          <p>{{ detailItem.summary }}</p>
+          <h3 class="detail-section-title">简介</h3>
+          <p class="detail-prose">{{ detailItem.summary }}</p>
         </section>
 
         <section v-if="detailItem.description" class="detail-section">
-          <h3>详细说明</h3>
-          <p class="detail-long">{{ detailItem.description }}</p>
+          <h3 class="detail-section-title">详细说明</h3>
+          <p class="detail-prose">{{ detailItem.description }}</p>
         </section>
 
         <section v-if="detailItem.changelog" class="detail-section">
-          <h3>更新说明</h3>
-          <p class="detail-long detail-changelog">{{ detailItem.changelog }}</p>
+          <h3 class="detail-section-title">更新说明</h3>
+          <p class="detail-prose">{{ detailItem.changelog }}</p>
+        </section>
+
+        <section class="detail-section">
+          <h3 class="detail-section-title">基本信息</h3>
+          <dl class="detail-meta">
+            <div class="detail-meta-item">
+              <dt>分类</dt>
+              <dd>{{ detailItem.category || '—' }}</dd>
+            </div>
+            <div class="detail-meta-item">
+              <dt>标签</dt>
+              <dd>{{ tagsText(detailItem) }}</dd>
+            </div>
+            <div class="detail-meta-item">
+              <dt>下载</dt>
+              <dd class="detail-num">{{ downloadsText(detailItem) }}</dd>
+            </div>
+            <div class="detail-meta-item">
+              <dt>提交时间</dt>
+              <dd class="detail-num">{{ formatFullTime(detailItem.created_at) }}</dd>
+            </div>
+            <div class="detail-meta-item">
+              <dt>审核时间</dt>
+              <dd class="detail-num">{{ formatFullTime(detailItem.reviewed_at) }}</dd>
+            </div>
+          </dl>
+        </section>
+
+        <section class="detail-section">
+          <h3 class="detail-section-title">版本信息</h3>
+          <dl class="detail-meta">
+            <div class="detail-meta-item">
+              <dt>文件大小</dt>
+              <dd class="detail-num">{{ formatBytes(detailItem.source_bytes) }}</dd>
+            </div>
+            <div v-if="shortSha(detailItem.source_sha256)" class="detail-meta-item">
+              <dt>源码哈希</dt>
+              <dd class="detail-hash" :title="detailItem.source_sha256">{{ shortSha(detailItem.source_sha256) }}</dd>
+            </div>
+            <div v-if="detailManifest?.name" class="detail-meta-item">
+              <dt>清单名称</dt>
+              <dd>{{ detailManifest.name }}</dd>
+            </div>
+            <div v-if="detailManifest?.version" class="detail-meta-item">
+              <dt>清单版本</dt>
+              <dd>v{{ detailManifest.version }}</dd>
+            </div>
+          </dl>
         </section>
       </div>
 
@@ -1570,19 +1600,23 @@ html[data-motion='reduced'] .tab-fade { transition: none; }
 .detail-body {
   display: flex;
   flex-direction: column;
-  gap: 18px;
-  padding: 16px 18px 22px;
+  gap: 24px;
+  min-width: 0;
+  padding: 20px 24px 28px;
+  font-size: 0.875rem;
+  line-height: 1.7;
 }
 
 .detail-hero {
   display: flex;
-  align-items: flex-start;
-  gap: 12px;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
 }
 
 .detail-icon {
-  width: 42px;
-  height: 42px;
+  width: 44px;
+  height: 44px;
 }
 
 .detail-heading {
@@ -1590,175 +1624,218 @@ html[data-motion='reduced'] .tab-fade { transition: none; }
   min-width: 0;
 }
 
-.detail-name-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.detail-name-row h2 {
+.detail-name {
   margin: 0;
   color: var(--foreground);
-  font-size: 0.98rem;
-  font-weight: 700;
-}
-
-.detail-heading > p {
-  margin: 4px 0 0;
+  font-size: clamp(1.25rem, 1.19rem + 0.25vw, 1.375rem);
+  font-weight: 600;
+  line-height: 1.35;
   overflow-wrap: anywhere;
-  color: var(--subtle-foreground);
+}
+
+.detail-ident {
+  margin: 5px 0 0;
+  overflow-wrap: anywhere;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.detail-key {
   font-family: 'SF Mono', 'Cascadia Code', 'Consolas', monospace;
-  font-size: 0.72rem;
 }
 
+.detail-ident-dot {
+  margin-inline: 5px;
+  color: var(--subtle-foreground);
+}
+
+.detail-version {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 状态标注块与 MarkdownRenderer 的 .md-callout 同构同参（改动需两处同步），样式随本页路由直接加载 */
 .detail-callout {
-  display: flex;
-  gap: 10px;
-  padding: 11px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--muted);
+  --callout-color: var(--info);
+  padding: 0.875em 1em;
+  border: 1px solid color-mix(in srgb, var(--callout-color) 30%, var(--border));
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--callout-color) 8%, var(--background));
+  transition: background-color 0.4s ease, border-color 0.4s ease;
 }
 
-.detail-callout-dot {
-  width: 7px;
-  height: 7px;
-  flex-shrink: 0;
-  margin-top: 5px;
+.detail-callout.md-callout--note { --callout-color: var(--info); }
+.detail-callout.md-callout--tip { --callout-color: var(--success); }
+.detail-callout.md-callout--warning { --callout-color: var(--warning); }
+.detail-callout.md-callout--caution { --callout-color: var(--destructive); }
+
+.detail-callout .md-callout-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  margin: 0;
+  color: color-mix(in srgb, var(--callout-color) 72%, var(--foreground));
+  font-size: 1em;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.02em;
+}
+
+.detail-callout .md-callout-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
   border-radius: var(--radius-full);
   corner-shape: round;
-  background: var(--subtle-foreground);
+  background: currentColor;
 }
 
-.detail-callout strong {
+.detail-callout .md-callout-body {
   color: var(--foreground);
-  font-size: 0.8rem;
 }
 
-.detail-callout p {
-  margin: 3px 0 0;
+.detail-callout .md-callout-body > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.detail-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.detail-section-title {
+  margin: 0;
+  color: var(--foreground);
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.detail-section-note {
+  margin: 0;
+  overflow-wrap: anywhere;
   color: var(--muted-foreground);
-  font-size: 0.78rem;
-  line-height: 1.6;
+  font-size: 0.8125rem;
+  line-height: 1.7;
 }
 
-.detail-callout--warning { border-color: color-mix(in srgb, var(--warning) 30%, var(--border)); }
-.detail-callout--warning .detail-callout-dot { background: var(--warning); }
-.detail-callout--success { border-color: color-mix(in srgb, var(--success) 30%, var(--border)); }
-.detail-callout--success .detail-callout-dot { background: var(--success); }
-.detail-callout--destructive { border-color: color-mix(in srgb, var(--destructive) 30%, var(--border)); }
-.detail-callout--destructive .detail-callout-dot { background: var(--destructive); }
-.detail-callout--superseded .detail-callout-dot { background: var(--muted-foreground); }
+.detail-prose {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--foreground);
+  font-size: 0.875rem;
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
 
 .detail-meta {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px 16px;
+  gap: 14px 20px;
   margin: 0;
-  font-size: 0.78rem;
 }
 
-.detail-meta div {
+.detail-meta-item {
   display: flex;
-  gap: 8px;
+  flex-direction: column;
+  gap: 3px;
   min-width: 0;
 }
 
 .detail-meta dt {
-  flex-shrink: 0;
-  color: var(--subtle-foreground);
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.5;
 }
 
 .detail-meta dd {
   margin: 0;
   min-width: 0;
-  color: var(--muted-foreground);
   overflow-wrap: anywhere;
+  color: var(--foreground);
+  font-size: 0.875rem;
+  line-height: 1.55;
 }
 
-.detail-hash {
+.detail-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.detail-meta dd.detail-hash {
   font-family: 'SF Mono', 'Cascadia Code', 'Consolas', monospace;
-  font-size: 0.74rem;
-}
-
-.detail-section h3 {
-  margin: 0 0 7px;
-  color: var(--subtle-foreground);
-  font-size: 0.7rem;
-  font-weight: 600;
-  letter-spacing: 0.12em;
-}
-
-.detail-section p {
-  margin: 0;
-  color: var(--muted-foreground);
-  font-size: 0.8rem;
-  line-height: 1.7;
-  white-space: pre-wrap;
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
 }
 
 .review-change-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.detail-section .detail-review-note {
-  margin: 0 0 8px;
-  color: var(--muted-foreground);
-  font-size: 0.78rem;
-  line-height: 1.6;
+.review-change-item {
+  display: grid;
+  grid-template-columns: minmax(4.5em, max-content) minmax(0, 1fr);
+  align-items: baseline;
+  column-gap: 12px;
+  min-width: 0;
+  padding-block: 10px;
+  border-block-start: 1px solid var(--border);
+  font-size: 0.875rem;
+  line-height: 1.7;
 }
 
-.review-change-item {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  color: var(--muted-foreground);
-  font-size: 0.8rem;
-  line-height: 1.6;
+.review-change-item:first-child {
+  padding-block-start: 0;
+  border-block-start: 0;
+}
+
+.review-change-item:last-child {
+  padding-block-end: 0;
 }
 
 .review-change-label {
-  flex: none;
-  width: 4.5em;
-  color: var(--subtle-foreground);
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.7;
 }
 
 .review-change-values {
+  min-width: 0;
   overflow-wrap: anywhere;
+  color: var(--muted-foreground);
 }
 
 .review-change-old {
+  color: var(--muted-foreground);
   text-decoration: line-through;
-  opacity: 0.75;
 }
 
 .review-change-arrow {
-  margin: 0 4px;
+  margin-inline: 5px;
   color: var(--subtle-foreground);
 }
 
 .review-change-new {
   color: var(--foreground);
-}
-
-.detail-long { overflow-wrap: anywhere; }
-
-.detail-changelog {
-  padding: 10px 12px;
-  border-radius: var(--radius-md);
-  background: var(--muted);
+  font-weight: 500;
 }
 
 .detail-footer {
   display: flex;
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 8px;
+  min-width: 0;
 }
 
 .guide-lead {
@@ -1856,6 +1933,10 @@ html[data-motion='reduced'] .tab-fade { transition: none; }
 
   .panel-footer { align-items: flex-start; }
   .footer-pagination { margin-left: 0; }
+}
+
+/* 双列字段属于抽屉内的信息栅格，按内部栅格在 480 塌成单列，不跟随页面级断点 */
+@media (max-width: 480px) {
   .detail-meta { grid-template-columns: 1fr; }
 }
 </style>
