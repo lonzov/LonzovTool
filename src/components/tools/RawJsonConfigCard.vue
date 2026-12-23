@@ -1,5 +1,5 @@
 <script setup>
-import { NSelect } from 'naive-ui'
+import { NInput, NSelect } from 'naive-ui'
 import {
   cmdType, titlePos, targetSel, targetCustom,
   isTitle, triggerSave, onTargetSelChange,
@@ -60,13 +60,13 @@ defineProps({
             :class="{ 'target-select--full': targetSel !== 'custom' }"
             @update:value="onTargetSelChange"
           />
-          <input
+          <NInput
             v-if="targetSel === 'custom'"
-            v-model="targetCustom"
-            type="text"
+            v-model:value="targetCustom"
+            size="small"
             class="target-input"
             placeholder="@a[tag=vip]"
-            @input="triggerSave"
+            @update:value="triggerSave"
           />
         </div>
       </div>
@@ -109,17 +109,11 @@ defineProps({
 .target-select--full { flex: 1; width: auto; }
 .target-input {
   flex: 1;
-  padding: 8px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--muted);
-  color: var(--foreground);
-  font-family: 'Cascadia Code', 'Fira Code', 'SF Mono', Consolas, monospace;
-  font-size: 13px;
-  outline: none;
-  transition: border-color 0.3s ease, background-color 0.4s ease, color 0.4s ease;
+  min-width: 0;
 }
-.target-input:focus { border-color: var(--muted-foreground); }
+.target-input :deep(.n-input__input-el) {
+  font-family: 'Cascadia Code', 'Fira Code', 'SF Mono', Consolas, monospace;
+}
 
 @media (max-width: 480px) {
   .config-grid { grid-template-columns: 1fr; }
@@ -127,5 +121,6 @@ defineProps({
   .target-row { flex-direction: column; }
   .target-select { width: 100%; }
   .target-select--full { width: 100%; }
+  .target-input { flex: none; width: 100%; }
 }
 </style>

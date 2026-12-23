@@ -70,8 +70,6 @@ function openPlugins() {
             <RawJsonConfigCard flat />
           </section>
 
-          <div class="rj-divider" aria-hidden="true" />
-
           <section class="rj-section">
             <h2 class="rj-section-title">数据</h2>
             <div class="rj-data-actions">
@@ -99,43 +97,41 @@ function openPlugins() {
             </div>
           </section>
 
-          <div class="rj-divider" aria-hidden="true" />
-
           <section class="rj-section">
-            <h2 class="rj-section-title">快捷键</h2>
-            <button type="button" class="rj-nav-row" @click="openShortcuts">
-              <NIcon :component="Keyboard24Regular" :size="16" />
-              <span class="rj-nav-label">快捷键设置</span>
-              <NIcon :component="ChevronRight24Regular" :size="14" class="rj-nav-arrow" />
-            </button>
+            <h2 class="rj-section-title">更多设置</h2>
+            <div class="rj-nav-card">
+              <button type="button" class="rj-nav-row" @click="openShortcuts">
+                <span class="rj-nav-icon"><NIcon :component="Keyboard24Regular" :size="16" /></span>
+                <span class="rj-nav-text">
+                  <span class="rj-nav-label">快捷键设置</span>
+                  <span class="rj-nav-desc">自定义编辑器操作按键</span>
+                </span>
+                <NIcon :component="ChevronRight24Regular" :size="14" class="rj-nav-arrow" />
+              </button>
+              <div class="rj-nav-divider" aria-hidden="true" />
+              <button type="button" class="rj-nav-row" @click="openPlugins">
+                <span class="rj-nav-icon"><NIcon :component="PuzzlePiece24Regular" :size="16" /></span>
+                <span class="rj-nav-text">
+                  <span class="rj-nav-label">插件</span>
+                  <span class="rj-nav-desc">管理第三方扩展功能</span>
+                </span>
+                <NIcon :component="ChevronRight24Regular" :size="14" class="rj-nav-arrow" />
+              </button>
+            </div>
           </section>
-
-          <div class="rj-divider" aria-hidden="true" />
-
-          <section class="rj-section">
-            <h2 class="rj-section-title">扩展</h2>
-            <AppButton
-              variant="outline"
-              shape="rect"
-              size="sm"
-              block
-              :icon="PuzzlePiece24Regular"
-              @click="openPlugins"
-            >
-              插件
-            </AppButton>
-          </section>
-
-          <p class="rj-about">
-            可视化构建 rawtext JSON。编辑器参考矩阵方块 T显编译器，授权与许可声明见
-            <RouterLink to="/docs/third-party" class="rj-about-link">第三方组件与许可</RouterLink>。
-          </p>
         </div>
 
         <div v-else key="shortcuts" class="rj-drawer-body">
           <RawJsonShortcutPanel @back="closeShortcuts" />
         </div>
       </Transition>
+
+      <template v-if="view === 'main'" #footer>
+        <p class="rj-about">
+          可视化构建 rawtext JSON。编辑器参考矩阵方块 T显编译器，授权与许可声明见
+          <RouterLink to="/docs/third-party" class="rj-about-link">第三方组件与许可</RouterLink>。
+        </p>
+      </template>
     </NDrawerContent>
   </NDrawer>
 </template>
@@ -156,15 +152,9 @@ function openPlugins() {
   color: var(--foreground);
   transition: color 0.4s ease;
 }
-/* 配置与数据是两类东西：用虚线分隔，避免看成同一组设置 */
-.rj-divider {
-  height: 0;
-  border-top: 1px dashed var(--border);
-  transition: border-color 0.4s ease;
-}
 .rj-data-actions {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 /* 危险操作平时与普通按钮同款，悬停时才提示后果 */
@@ -173,36 +163,75 @@ function openPlugins() {
   background: color-mix(in srgb, var(--destructive) 10%, transparent);
   color: var(--destructive);
 }
+.rj-nav-card {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+  transition: background-color 0.4s ease, border-color 0.4s ease;
+}
 /* 进入下一级设置的行：整行可点，右侧箭头提示会替换当前内容 */
 .rj-nav-row {
   display: flex;
   align-items: center;
   gap: 10px;
   width: 100%;
-  height: 38px;
-  padding: 0 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--card);
+  padding: 8px 12px;
+  border: 0;
+  background: transparent;
   color: var(--foreground);
   font-family: inherit;
-  font-size: 13px;
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.2s ease, background-color 0.4s ease, color 0.4s ease;
+  transition: background-color 0.2s ease;
 }
 .rj-nav-row:hover {
-  border-color: var(--muted-foreground);
   background: var(--muted);
 }
-.rj-nav-row:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
-.rj-nav-label { flex: 1; }
+.rj-nav-row:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.rj-nav-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  color: var(--muted-foreground);
+  transition: color 0.4s ease;
+}
+.rj-nav-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.rj-nav-label {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--foreground);
+  transition: color 0.4s ease;
+}
+.rj-nav-desc {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+  transition: color 0.4s ease;
+}
+.rj-nav-divider {
+  height: 0;
+  margin: 0 12px;
+  border-top: 1px solid var(--border);
+  transition: border-color 0.4s ease;
+}
 .rj-nav-arrow {
+  flex: none;
   color: var(--muted-foreground);
   transition: color 0.4s ease;
 }
 .rj-about {
   margin: 0;
+  width: 100%;
   font-size: 12px;
   line-height: 1.75;
   color: var(--muted-foreground);
