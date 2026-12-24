@@ -140,6 +140,12 @@
     // 返回 false 只丢弃 error 类型，页面浏览、自定义事件与会话回放不受影响。
     window.__umamiBeforeSend = function (type, payload) {
       if (type !== 'error') return payload;
+      // 两类 ResizeObserver 循环文案是浏览器布局回环告警，没有业务堆栈，
+      // 且会按页面拆成多个新 issue；不进入错误上报，其余错误仍按同意位处理。
+      var message = payload && typeof payload.message === 'string' ? payload.message.trim() : '';
+      if (/^(?:Error:\s*)?ResizeObserver loop (?:completed with undelivered notifications\.?|limit exceeded\.?)$/.test(message)) {
+        return false;
+      }
       try {
         var raw = localStorage.getItem('privacy_consent') || '';
         var bits = raw.split(',');
