@@ -894,9 +894,12 @@ function utf8Bytes(text) {
 
 /** 与后端多行文本清洗对齐：统一换行并去掉控制字符，长度/体积判断才一致 */
 function sanitizeMultiline(text) {
-  return String(text ?? '')
-    .replace(/\r\n?/g, '\n')
-    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
+  return Array.from(String(text ?? '').replace(/\r\n?/g, '\n'))
+    .filter((char) => {
+      const code = char.codePointAt(0)
+      return !(code <= 8 || code === 11 || code === 12 || (code >= 14 && code <= 31) || code === 127)
+    })
+    .join('')
 }
 
 function shortTagText(text) {

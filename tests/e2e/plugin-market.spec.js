@@ -1,7 +1,6 @@
 import { Buffer } from 'node:buffer'
 import { expect, test } from '@playwright/test'
 import {
-  addPlugin,
   createMarketState,
   gotoPluginTool,
   installFromDiscover,
