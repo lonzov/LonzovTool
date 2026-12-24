@@ -286,6 +286,7 @@ function addButton() {
 }
 
 function onButtonActionChange(button, action) {
+  button.action = action
   if (action !== 'link' && action !== 'route') button.target = ''
 }
 
