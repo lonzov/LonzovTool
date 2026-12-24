@@ -100,13 +100,6 @@
           "link": "https://neteasemcapi.theconsole.top/SensitiveWords"
         },
         {
-          "id": "xzs",
-          "title": "喵喵的工具箱",
-          "description": "网易版玩家查询、租赁服/联大房间搜索",
-          "logo": "https://a.favicon.im/www.mcbe.l.cd",
-          "link": "https://www.mcbe.l.cd/"
-        },
-        {
           "id": "mc-hm0-top",
           "title": "网易版存档解密",
           "description": "网易版加密存档解密工具",
@@ -120,6 +113,14 @@
           "description": "类似ChunkBase，支持多语言、更多功能",
           "logo": "/logos/minecraftsearch.webp",
           "link": "https://minecraftsearch.com/zh-CN/%E5%B7%A5%E5%85%B7/%E7%A7%8D%E5%AD%90%E5%9C%B0%E5%9B%BE",
+          "openInNewTab": true
+        },
+        {
+          "id": "wkd-gg-minecraft-world-explorer",
+          "title": "3D种子查询器",
+          "description": "支持3D还原游戏场景，详细到方块位置",
+          "logo": "/uploads/logos/7733c6168e89de9d.webp",
+          "link": "https://wkd.gg/minecraft/world-explorer",
           "openInNewTab": true
         },
         {
@@ -217,6 +218,14 @@
       "icon": "Link24Regular",
       "parentMenuId": "websites",
       "tools": [
+        {
+          "id": "mcnav",
+          "title": "MCNav",
+          "description": "MC综合导航站",
+          "logo": "/logos/www_mcnav_net.webp",
+          "link": "https://www.mcnav.net/",
+          "openInNewTab": true
+        },
         {
           "id": "bluesky-studio",
           "title": "蓝天工作室",
@@ -340,9 +349,9 @@
         {
           "id": "matrix-block",
           "title": "矩阵方块",
-          "description": "雪球T显生成器、动态菜单生成器等",
+          "description": "专为Minecraft基岩版打造的指令工具平台",
           "logo": "/logos/jzfk_wuaze_com.webp",
-          "link": "https://jzfk.indevs.in/"
+          "link": "http://jzfk.kz.ci/"
         },
         {
           "id": "HOSDLA-toolbox",
@@ -471,6 +480,13 @@
           "description": "MineBBS论坛的下载站",
           "logo": "/logos/mc_minebbs_com.webp",
           "link": "https://mc.minebbs.com/"
+        },
+        {
+          "id": "bbk-endyun-ltd-main",
+          "title": "MC安卓版本库",
+          "description": "全网安卓安装包供应的源头之一",
+          "logo": "/uploads/submissions/942c9e588db1a4d1.webp",
+          "link": "https://bbk.endyun.ltd/main"
         }
       ]
     },

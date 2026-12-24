@@ -3,7 +3,7 @@
     "slug": "zhiling-yinfuhe",
     "icon": "/logos/command_plus.webp",
     "name": "指令音符盒",
-    "version": "v4.0",
+    "version": "v4.5",
     "tagline": "MID音乐转指令音符盒，半自动填入命令方块",
     "intro": "本工具的核心功能是**生成 Minecraft 命令链**，并支持**半自动填入命令方块**。它能够将多种格式的本地文件，转换为游戏内可执行的命令链：\n\n### 支持转换的内容\n\n- **🎵 MIDI 音乐文件**：转换为 `playsound` 命令链，用于在游戏内播放音乐。\n- **🖼️ 图片文件 (v2.0+)**：转换为 `setblock` / `fill` 命令链，用于导入像素地图画。\n- **🏗️ 结构文件 (v3.0+)**：转换为 `setblock` / `fill` 命令链，用于导入建筑结构。\n\n### 相关资源\n\n- **📺 视频教程**：[v1.0 版本教程 (BV13HAtzXECM)](https://www.bilibili.com/video/BV13HAtzXECM/)  \n  _(Tip：v2.0~3.0 版本的教程请查看 B站评论区置顶笔记，v1.0和v3.5+内置配置编辑)_\n- **💻 开源仓库**：[xukun142857/Music-Minecraft](https://github.com/xukun142857/Music-Minecraft)",
     "developer": "QQ3762024811",
@@ -38,11 +38,16 @@
         "version": "v1.0",
         "url": "https://lonzov.lanzouu.com/i4lQD3jqj5jc",
         "password": "40qi"
+      },
+      {
+        "version": "v4.5",
+        "url": "https://lonzov.lanzn.com/iHiZa4jgovsd",
+        "password": "9ca5"
       }
     ],
     "quark": "https://pan.quark.cn/s/c32b491cfd37",
     "fileSize": "5.5",
-    "downloads": 6297
+    "downloads": 6448
   },
   {
     "slug": "mc-yufabao",
@@ -62,7 +67,7 @@
     ],
     "quark": "https://pan.quark.cn/s/4c5589a050a0",
     "fileSize": "0.8",
-    "downloads": 1139
+    "downloads": 1160
   },
   {
     "slug": "AIEX-FMBE",
@@ -82,7 +87,7 @@
     ],
     "quark": "https://pan.quark.cn/s/a200bfaa6a3c",
     "fileSize": "69.8",
-    "downloads": 501
+    "downloads": 528
   },
   {
     "slug": "HOSDLA-toolbox",
@@ -102,7 +107,7 @@
     ],
     "quark": "https://pan.quark.cn/s/d6f0c9b9a533",
     "fileSize": "16.3",
-    "downloads": 207
+    "downloads": 255
   },
   {
     "slug": "LonzovTool",
@@ -127,6 +132,6 @@
     ],
     "quark": "https://pan.quark.cn/s/8fbf60718653",
     "fileSize": "14",
-    "downloads": 741
+    "downloads": 791
   }
 ]
