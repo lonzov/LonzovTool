@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onBeforeUnmount } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { NSelect, NSwitch, NIcon, useMessage } from 'naive-ui'
 import {
@@ -509,6 +509,41 @@ function fetchCurrentSWVersion() {
   })
 }
 
+/* ========== 检查更新描述：当前 SW 版本号与构建哈希 ========== */
+const swVersion = ref('')
+const buildHash = ref('')
+
+function readBuildHash() {
+  const raw = document.querySelector('script[data-release]')?.getAttribute('data-release')?.trim() || ''
+  if (!raw || raw.startsWith('__')) return ''
+  return raw.replace(/^web@/, '')
+}
+
+async function resolveCurrentSWVersion() {
+  const live = await fetchCurrentSWVersion()
+  if (live) return `v${live.replace(/^v/, '')}`
+  const cached = localStorage.getItem('current_sw_version')
+  if (cached) return cached.startsWith('v') ? cached : `v${cached}`
+  try {
+    const res = await fetch('/sw.js', { cache: 'no-store' })
+    const match = (await res.text()).match(/CACHE_VERSION\s*=\s*'([^']+)'/)
+    if (match) return `v${match[1]}`
+  } catch { /* 读不到版本时省略该段描述 */ }
+  return ''
+}
+
+const updateDesc = computed(() => {
+  const parts = []
+  if (swVersion.value) parts.push(`SW ${swVersion.value}`)
+  if (buildHash.value) parts.push(`构建 ${buildHash.value}`)
+  return parts.join(' | ')
+})
+
+onMounted(async () => {
+  buildHash.value = readBuildHash()
+  swVersion.value = await resolveCurrentSWVersion()
+})
+
 /** 检查阶段的递进文案：真实耗时集中在 SW 脚本的网络往返，逐级切换消解长等待的焦虑感 */
 const CHECK_STAGES = [
   { at: 3000, text: '正在询问服务器有没有新版本…' },
@@ -923,6 +958,7 @@ const embedCloseActions = [
               <div class="setting-row">
                 <div class="setting-info">
                   <span class="setting-title">检查更新</span>
+                  <p v-if="updateDesc" class="setting-desc">{{ updateDesc }}</p>
                 </div>
                 <div class="setting-control">
                   <AppButton
