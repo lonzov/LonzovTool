@@ -15,6 +15,7 @@ import PrivacyBanner from './components/PrivacyBanner.vue'
 import AnnouncementHost from './components/AnnouncementHost.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import FeedbackDrawer from './components/FeedbackDrawer.vue'
+import FrameBlocked from './components/FrameBlocked.vue'
 import { confirmDialog } from './composables/useConfirm'
 import { useFeedbackDrawer } from './composables/useFeedbackDrawer.js'
 import { useTheme } from './composables/useTheme'
@@ -23,6 +24,7 @@ import { useWorkspace, isExternalPath, getExternalUrl, getExternalToolMeta } fro
 import { startSiteDataSync } from './composables/useSiteData.js'
 import { useSWUpdate } from './composables/useSWUpdate'
 import { useOfficialDomainCheck } from './composables/useOfficialDomainCheck'
+import { isFrameRestrictedPath, isInIframe } from './utils/framePolicy.js'
 import { useHonorGuard } from './composables/useHonorGuard'
 import { useMenuSwipe } from './composables/useMenuSwipe.js'
 import { markSidebarPageMounted } from './composables/useSidebarSection.js'
@@ -37,7 +39,7 @@ const UpdateDialog = defineAsyncComponent(() => import('./components/UpdateDialo
 const ShareModal = defineAsyncComponent(() => import('./components/ShareModal.vue'))
 
 export default {
-  components: { AppMenu, AppButton, AccountCard, NotificationsDrawer, ThemeToggle, NMessageProvider, PrivacyBanner, AnnouncementHost, UpdateDialog, ShareModal, ConfirmDialog, FeedbackDrawer, NIcon, NTooltip },
+  components: { AppMenu, AppButton, AccountCard, NotificationsDrawer, ThemeToggle, NMessageProvider, PrivacyBanner, AnnouncementHost, UpdateDialog, ShareModal, ConfirmDialog, FeedbackDrawer, FrameBlocked, NIcon, NTooltip },
   setup() {
     const router = useRouter()
     const route = useRoute()
@@ -45,6 +47,8 @@ export default {
     const { reduceMotion } = useMotion()
     const { initSW } = useSWUpdate()
     const { isUnofficial } = useOfficialDomainCheck()
+    // 服务端 XFO 只覆盖文档直出；SPA 内跳转、SW 旧缓存回退时由这里兜底。
+    const frameBlocked = computed(() => isFrameRestrictedPath(route.path) && isInIframe())
     useHonorGuard()
 
     // SSR 期间在组件上下文中设置 SEO head（router.afterEach 中的 useHead 在 SSR 时
@@ -505,6 +509,7 @@ export default {
       pageTransitionName,
       pageViewKey,
       isUnofficial,
+      frameBlocked,
       handleResize,
       handleMenuNavigate,
       handleMenuFeedback,
@@ -549,6 +554,8 @@ export default {
     :date-locale="dateZhCN"
   >
     <NMessageProvider>
+    <FrameBlocked v-if="frameBlocked" />
+    <template v-else>
     <!-- 桌面端 -->
     <div v-if="!isMobile" class="app-shell app-shell--desktop" style="height: 100vh; display: flex">
       <NLayout has-sider style="flex: 1; height: 100%">
@@ -889,6 +896,7 @@ export default {
     <UpdateDialog />
     <ConfirmDialog />
     <ShareModal v-model:show="showShareModal" />
+    </template>
     </NMessageProvider>
   </NConfigProvider>
 </template>

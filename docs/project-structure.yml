@@ -1,5 +1,5 @@
 src:
-  App.vue: 根组件，包含桌面/移动端双布局、主题配置、NScrollbar 滚动容器与侧边栏底部账号卡片
+  App.vue: 根组件，包含桌面/移动端双布局、主题配置、NScrollbar 滚动容器、侧边栏底部账号卡片与敏感页面 iframe 阻断
   main.js: 应用入口，全局注册组件、@vueuse/head 插件注册、scrollRestoration 禁用、预渲染路由过滤（控制台不预渲染）
   assets:
     main.css: 全局基础样式、全站过渡动画、NProgress 与通用工具类
@@ -23,6 +23,7 @@ src:
     DarkFilterIcon.vue: 深色滤镜状态图标（月亮 + 可生长/回缩的描边斜杠），用 stroke-dashoffset 动画实现斜杠生长
     ExternalSiteView.vue: 站外站点 iframe 嵌入视图（工作站标签页内显示站外卡片内容）
     FeedbackDrawer.vue: 建议反馈抽屉，站内自研表单（类型/标题/联系方式/页面/描述/截图/极验与 Turnstile 降级/草稿/蜜罐），支持从错误条带入操作与错误摘要预填，提交后就地显示反馈编号
+    FrameBlocked.vue: 敏感页面在 iframe 中打开时的阻断页，说明登录、账号与控制台不接受嵌入并提供跳转官方站点的入口
     TurnstileFallback.vue: 极验不可用时的 Cloudflare Turnstile 备用验证弹窗，只负责换 token，不做放行判断
     Footer.vue: 页脚组件，包含版权信息、运行时间、隐私政策入口
     HomeView.vue: 首页视图容器，集成搜索栏、工具网格、卡片右键菜单、页脚
@@ -233,6 +234,7 @@ src:
     analytics.js: Umami 统计桥：账号匿名标识下发、Vue 与路由异常、接口 5xx 上报（含错误编号），tracker 未就绪时自动补发
     swVersionReport.js: SW 客户端版本上报：按首次/每天活跃/版本变化向 Umami 发 SW+版本 事件，本地指纹去重并携带页面 release
     redirectTarget.js: 登录回跳参数的同源校验，只允许站内绝对路径
+    framePolicy.js: 敏感路径判定与 iframe 环境检测，供根组件阻断被嵌入的登录、账号与控制台页面
     enterSubmit.js: 表单的 Enter 提交判定，跳过输入法组合、文本域及非文本控件
     webauthn.js: 通行密钥的 WebAuthn 选项解码与浏览器凭证 JSON 序列化
     deviceLabel.js: 把 User-Agent 压成「浏览器 · 系统」一句人话，供登录设备列表展示
