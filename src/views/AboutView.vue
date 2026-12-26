@@ -486,7 +486,7 @@ const thanks = [
   { name: '命令模拟器', href: 'https://commandsimulator.great-site.net/', desc: 'execute 语法升级[MIT]实现与早期版本特殊符号整理' },
   { name: 'Webstack 网址导航', href: 'https://github.com/WebStackPage/WebStackPage.github.io', desc: '首页布局设计参考' },
   { name: 'Mizuki', href: 'https://github.com/LyraVoid/Mizuki', desc: '部分 UI/UX 效果参考' },
-  { name: '矩阵方块 - T显编译器', href: 'https://jzfk.indevs.in/', desc: 'T显编辑器功能参考' },
+  { name: '矩阵方块 - T显编译器', href: 'https://github.com/mc-str/MC-JZFK', desc: 'T显编辑器功能参考' },
   { name: 'MC 格式化代码渲染器', href: 'https://github.com/Spectrollay/minecraft_formating_code_online', desc: '§ 颜色代码渲染（MIT）' },
 ]
 
