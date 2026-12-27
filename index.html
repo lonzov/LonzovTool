@@ -156,7 +156,8 @@
       return false;
     };
   </script>
-  <script defer src="https://imamu.lonzov.top/script.js"
+  <!-- 三方脚本均返回 ACAO:*；带 crossorigin 浏览器才会保留真实报错，否则跨域异常统一变成 Script error. -->
+  <script defer crossorigin="anonymous" src="https://imamu.lonzov.top/script.js"
     data-website-id="32b32d08-4710-482c-974d-390290f93229"
     data-errors="true"
     data-before-send="__umamiBeforeSend"

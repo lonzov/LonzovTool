@@ -65,6 +65,7 @@ export default {
       console.log('[隐私控制] 尚未同意暂不注入')
     }
 
+    // 两个跨域脚本均返回 ACAO:*；加 crossorigin 才会保留真实异常信息，否则仅报 Script error.
     // 注入 51la 统计脚本
     function injectAnalytics() {
       if (document.getElementById('LA_COLLECT')) return
@@ -75,6 +76,7 @@ export default {
       const i = config
       const c = (e.location.protocol === "https:" ? "https://" : "http://") + "sdk.51.la/js-sdk-pro.min.js"
       const n = e.createElement("script")
+      n.crossOrigin = "anonymous"
       n.type = "text/javascript"
       n.setAttribute("charset", "UTF-8")
       n.async = true
@@ -99,6 +101,7 @@ export default {
       if (document.getElementById('umami-replay')) return
 
       const n = document.createElement('script')
+      n.crossOrigin = 'anonymous'
       n.defer = true
       n.src = 'https://imamu.lonzov.top/recorder.js'
       n.setAttribute('data-website-id', '32b32d08-4710-482c-974d-390290f93229')
