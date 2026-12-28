@@ -147,6 +147,8 @@ function requestThemeChange(mode) {
   }
 
   activeThemeTransition = transition
+  // 视口变化或过渡被新切换跳过时浏览器会拒绝 ready；动画直接跳过，主题仍由更新回调应用
+  transition.ready?.catch(() => {})
   transition.updateCallbackDone?.catch(() => {})
   transition.finished
     .catch(() => {})
