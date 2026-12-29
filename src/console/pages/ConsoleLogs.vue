@@ -390,7 +390,7 @@ onMounted(load)
               </div>
               <div class="cell cell--ip">
                 <span class="cell-label">IP</span>
-                <span class="log-ip">{{ row.ip || '—' }}</span>
+                <span class="log-ip" :title="row.ip || undefined">{{ row.ip || '—' }}</span>
               </div>
               <div class="cell cell--level">
                 <span class="cell-label">级别</span>
@@ -740,10 +740,13 @@ onMounted(load)
 }
 
 .log-ip {
+  display: block;
+  overflow: hidden;
   color: var(--muted-foreground);
   font-family: 'Cascadia Code', 'Fira Code', 'SF Mono', Consolas, monospace;
   font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -910,6 +913,7 @@ onMounted(load)
 
   .log-actor-name,
   .log-event,
+  .log-ip,
   .log-detail {
     /* 窄屏没有 hover tooltip，截断就等于丢信息；卡片按内容增高，完整展示 */
     white-space: normal;
