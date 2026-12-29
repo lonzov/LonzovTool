@@ -1,8 +1,10 @@
 <script setup>
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { NSelect, useMessage } from 'naive-ui'
 import { TextCaseTitle24Regular } from '@vicons/fluent'
 import { useToolStorage } from '../../composables/useToolStorage.js'
+import { renderMcText } from '../../utils/mcTextRender.js'
+import RawJsonPreviewBox from './RawJsonPreviewBox.vue'
 import ToolActionBar from './ui/ToolActionBar.vue'
 import ToolCard from './ui/ToolCard.vue'
 import ToolField from './ui/ToolField.vue'
@@ -76,6 +78,7 @@ const modeOptions = MODES.map(({ label, value }) => ({ label, value }))
 const inputText = ref('')
 const outputText = ref('')
 const selectedMode = ref('fullwidth')
+const previewHtml = computed(() => (outputText.value ? renderMcText(outputText.value) : ''))
 
 useToolStorage('lonzovtool-arttext', { inputText, selectedMode }, {
   onRestored: () => {
@@ -157,15 +160,8 @@ function handleClear() {
     <ToolCard>
       <ToolField
         label="转换结果"
-        html-for="arttext-output"
-        help="*此处可能不支持渲染，请以游戏内实际效果为准"
       >
-        <ToolTextarea
-          id="arttext-output"
-          :model-value="outputText"
-          placeholder="转换结果将显示在这里..."
-          readonly
-        />
+        <RawJsonPreviewBox :html="previewHtml" />
       </ToolField>
     </ToolCard>
   </div>
