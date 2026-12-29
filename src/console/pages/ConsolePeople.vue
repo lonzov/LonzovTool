@@ -88,19 +88,20 @@ const avatarPreview = computed(() => {
   return value.startsWith('/') || /^https?:\/\//i.test(value) ? value : ''
 })
 
-/** 站内账号类共建者的头像由 uid 派生，与账号页、侧边栏账号卡一致；手动维护行仍用已上传的图片 */
+/** 已同步或手动配置的头像优先；站内账号没有 QQ 头像时按 uid 派生 Identicon */
 function contributorAvatar(row) {
-  return row.uid ? avatarDataUri(row.uid, 34) : row.avatar || ''
+  return row.avatar || (row.uid ? avatarDataUri(row.uid, 34) : '')
 }
 
-/** 账号类的昵称与头像跟随站内账号，编辑时只开放链接 */
+/** 账号类的昵称跟随站内账号；头像默认按 uid 派生，编辑时仍可配置 QQ 与链接 */
 const editingAccountContributor = computed(
   () =>
     editor.value.kind === 'contributors' && editor.value.editing && Number(editor.value.uid) > 0,
 )
-const accountContributorAvatar = computed(() =>
-  editingAccountContributor.value ? avatarDataUri(editor.value.uid, 56) : '',
-)
+const accountContributorAvatar = computed(() => {
+  if (!editingAccountContributor.value) return ''
+  return contributorForm.value.avatar || avatarDataUri(editor.value.uid, 56)
+})
 
 /** 列表里只露前三位与后两位：截图、投屏时不至于把整串 QQ 带出去。 */
 function maskQq(qq) {
@@ -268,14 +269,14 @@ function validate() {
   const errors = {}
   if (editor.value.kind === 'contributors') {
     const form = contributorForm.value
-    // 账号类的昵称、头像、QQ 都由站内账号决定，前端不参与校验
+    // 账号类的昵称、头像跟随站内账号；链接与 QQ 仍由管理员维护
     if (!editingAccountContributor.value) {
       if (!form.name.trim()) errors.name = '请填写昵称'
-      if (form.qq.trim() && !/^\d{5,12}$/.test(form.qq.trim())) errors.qq = 'QQ 号是 5-12 位数字'
       if (!pendingAvatar.value && form.avatar.trim() && !avatarPreview.value) {
         errors.avatar = '头像要填 http(s) 地址，或以 / 开头的站内路径'
       }
     }
+    if (form.qq.trim() && !/^\d{5,12}$/.test(form.qq.trim())) errors.qq = 'QQ 号是 5-12 位数字'
     if (form.link.trim() && !/^https?:\/\//i.test(form.link.trim())) {
       errors.link = '链接必须以 http:// 或 https:// 开头'
     }
@@ -315,7 +316,7 @@ async function save() {
   let payload
   if (kind === 'contributors') {
     payload = editingAccountContributor.value
-      ? { link: contributorForm.value.link.trim() }
+      ? { link: contributorForm.value.link.trim(), qq: contributorForm.value.qq.trim() }
       : {
           name: contributorForm.value.name.trim(),
           avatar: contributorForm.value.avatar.trim(),
@@ -647,7 +648,6 @@ onBeforeUnmount(() => {
           />
         </NFormItem>
         <NFormItem
-          v-if="!editingAccountContributor"
           label="QQ"
           :validation-status="fieldErrors.qq ? 'error' : undefined"
           :feedback="fieldErrors.qq || undefined"
@@ -655,10 +655,10 @@ onBeforeUnmount(() => {
           <NInput v-model:value="contributorForm.qq" maxlength="16" placeholder="可选，5-12 位数字" />
         </NFormItem>
         <p v-if="editingAccountContributor" class="field-hint">
-          昵称与头像跟随站内账号，仅链接可修改。
+          昵称跟随站内账号；填写 QQ 后保存会自动抓取头像并优先使用，QQ 不会公开显示。
         </p>
         <p v-else class="field-hint">
-          QQ 只用于头像抓取与人工核对，不会公开显示。
+          填写 QQ 后保存会自动抓取头像，QQ 不会公开显示。
         </p>
       </NForm>
 

@@ -78,13 +78,13 @@ watch(contributorsData, (list) => {
 /* 跑马灯的三份是同一实例内对同一批对象的重复渲染，实例级 Map 缓存即可避免重复构造 SVG */
 const marqueeAvatarCache = new Map()
 
-/* 头像地址：站内账号按 uid 派生 Identicon，手动维护行用手动填的图片地址 */
+/* 头像地址：已同步或手动配置的头像优先，站内账号没有 QQ 头像时按 uid 派生 Identicon */
 function marqueeAvatar(item) {
   if (!item) return ''
-  const key = item.uid ? `uid:${item.uid}` : item.avatar ? `url:${item.avatar}` : ''
+  const key = item.avatar ? `url:${item.avatar}` : item.uid ? `uid:${item.uid}` : ''
   if (!key) return ''
   if (!marqueeAvatarCache.has(key)) {
-    marqueeAvatarCache.set(key, item.uid ? avatarDataUri(item.uid, 56) : item.avatar)
+    marqueeAvatarCache.set(key, item.avatar || avatarDataUri(item.uid, 56))
   }
   return marqueeAvatarCache.get(key)
 }
