@@ -204,6 +204,13 @@ const staticTokens = {
   // 不能借用 --primary-foreground：那个是随主题翻转的，深色下会变成深色。
   'on-solid': '#FFFFFF',
 
+  // 压在图片上的毛玻璃控件：底图明暗、色相与站点主题无关，固定使用中性灰半透明底与白色描边
+  'media-glass': alpha(neutral[600], 0.62),
+  'media-glass-border': alpha(neutral[0], 0.55),
+  'media-icon-shadow': alpha(neutral[1000], 0.8),
+  // 控件固定一套外观（对齐浅色模式），投影不再跟随主题的 shadow-md
+  'media-glass-shadow': lightTokens['shadow-md'],
+
   'duration-theme': '0.4s',
   'ease-theme': 'ease',
 
