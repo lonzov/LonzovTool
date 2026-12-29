@@ -625,15 +625,14 @@ onBeforeUnmount(() => {
                 v-model:pending-file="pendingAvatar"
                 :fallback="contributorForm.name.trim().slice(0, 1) || '头'"
               />
+              <NInput
+                v-model:value="contributorForm.avatar"
+                maxlength="512"
+                placeholder="也可以直接填站内路径或 http(s) 图片地址"
+                :status="fieldErrors.avatar ? 'error' : undefined"
+              />
+              <p v-if="fieldErrors.avatar" class="field-error">{{ fieldErrors.avatar }}</p>
             </div>
-            <NInput
-              v-model:value="contributorForm.avatar"
-              class="avatar-url"
-              maxlength="512"
-              placeholder="也可以直接填站内路径或 http(s) 图片地址"
-              :status="fieldErrors.avatar ? 'error' : undefined"
-            />
-            <p v-if="fieldErrors.avatar" class="field-error">{{ fieldErrors.avatar }}</p>
           </template>
         </NFormItem>
         <NFormItem
@@ -939,11 +938,10 @@ a.person-sub:hover {
 }
 
 .avatar-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   width: 100%;
-}
-
-.avatar-url {
-  margin-top: 8px;
 }
 
 .account-avatar-preview {
@@ -988,7 +986,7 @@ a.person-sub:hover {
 }
 
 .field-error {
-  margin: 6px 0 0;
+  margin: 0;
   color: var(--destructive);
   font-size: 0.78rem;
 }

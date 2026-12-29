@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { NIcon, useMessage } from 'naive-ui'
+import { NIcon } from 'naive-ui'
 import { ArrowUpload24Regular, Image24Regular } from '@vicons/fluent'
 import AppButton from '../../components/ui/AppButton.vue'
 
@@ -19,10 +19,12 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue', 'update:pendingFile'])
 
 const MAX_BYTES = 2 * 1024 * 1024
+const ACCEPTED_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'ico']
+const REQUIREMENT_MESSAGE = '仅支持 PNG / JPG / WebP / ICO，且不超过 2 MB'
 
-const message = useMessage()
 const input = ref(null)
 const localPreview = ref('')
+const fileError = ref('')
 
 function revokeLocal() {
   if (localPreview.value) {
@@ -40,6 +42,13 @@ watch(
   { immediate: true },
 )
 
+watch(
+  () => props.modelValue,
+  () => {
+    fileError.value = ''
+  },
+)
+
 onBeforeUnmount(revokeLocal)
 
 const preview = computed(() => {
@@ -50,6 +59,7 @@ const preview = computed(() => {
 })
 
 function pick() {
+  fileError.value = ''
   input.value?.click()
 }
 
@@ -57,19 +67,18 @@ function onPick(event) {
   const file = event.target.files?.[0]
   event.target.value = ''
   if (!file) return
-  if (!file.type.startsWith('image/')) {
-    message.error('请选择图片文件')
+  const extension = file.name.includes('.') ? file.name.split('.').pop().toLowerCase() : ''
+  if (!ACCEPTED_EXTENSIONS.includes(extension) || file.size > MAX_BYTES) {
+    fileError.value = REQUIREMENT_MESSAGE
     return
   }
-  if (file.size > MAX_BYTES) {
-    message.error('图片不能超过 2 MB')
-    return
-  }
+  fileError.value = ''
   emit('update:modelValue', '')
   emit('update:pendingFile', file)
 }
 
 function clear() {
+  fileError.value = ''
   emit('update:pendingFile', null)
   emit('update:modelValue', '')
 }
@@ -103,8 +112,8 @@ function clear() {
           @change="onPick"
         />
       </div>
-      <p class="image-upload__hint">PNG / JPG / WebP / ICO，不超过 2 MB</p>
     </div>
+    <p v-if="fileError" class="image-upload__error" role="alert">{{ fileError }}</p>
   </div>
 </template>
 
@@ -112,6 +121,7 @@ function clear() {
 .image-upload {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
   width: 100%;
 }
@@ -161,10 +171,11 @@ function clear() {
   display: none;
 }
 
-.image-upload__hint {
+.image-upload__error {
+  flex-basis: 100%;
   margin: 0;
-  color: var(--subtle-foreground);
-  font-size: 0.75rem;
+  color: var(--destructive);
+  font-size: 0.78rem;
   line-height: 1.5;
 }
 </style>
