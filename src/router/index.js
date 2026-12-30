@@ -838,12 +838,13 @@ export function setupRouterGuards(router) {
       // ---- 定时器 1：8s ping 本站 ----
       // 成功 → 动态安排刷新（对齐 15s 时间线）
       // 失败 → 立即跳 /offline
-      abortController = new AbortController()
+      const controller = new AbortController()
+      abortController = controller
       pingTimer = setTimeout(async () => {
         const elapsed = Date.now() - navStart
         console.log(`[Router] ${elapsed}ms 未完成，开始 ping 服务器...`)
-        const ok = await pingServer(abortController.signal)
-        if (abortController.signal.aborted) return
+        const ok = await pingServer(controller.signal)
+        if (controller.signal.aborted) return
 
         if (!ok) {
           goOffline('服务器 ping 失败')
