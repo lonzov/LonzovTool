@@ -158,6 +158,20 @@ function renderCodeFigure(engine, raw, rawLang) {
 `
 }
 
+const HTML_IMAGE_TAG_RE = /<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi
+const MD_IMAGE_SELECTOR = 'img[data-md-image], img[data-md-lightbox]'
+
+/**
+ * 原始 HTML 的 <img> 不走 image 规则，只补灯箱标记，不套正文图片样式：
+ * 作者会用 height 控制这类图片的展示尺寸，max-width 等约束会把它压扁失真。
+ */
+function markHtmlImages(markup) {
+  return markup.replace(HTML_IMAGE_TAG_RE, (tag) => {
+    if (/\bdata-md-(?:image|lightbox)\b/i.test(tag)) return tag
+    return tag.replace(/\s*(\/?)>$/, (_, slash) => ` data-md-lightbox${slash ? ' /' : ''}>`)
+  })
+}
+
 function createEngine() {
   const engine = new MarkdownIt({
     html: props.allowHtml,
@@ -166,6 +180,10 @@ function createEngine() {
     .use(anchorPlugin)
     .use(linkRelPlugin)
     .use(calloutPlugin)
+
+  const htmlImageRule = (tokens, idx) => markHtmlImages(tokens[idx].content)
+  engine.renderer.rules.html_block = htmlImageRule
+  engine.renderer.rules.html_inline = htmlImageRule
 
   engine.renderer.rules.fence = (tokens, idx) => {
     const info = tokens[idx].info ? engine.utils.unescapeAll(tokens[idx].info).trim() : ''
@@ -224,7 +242,7 @@ async function loadHighlighter() {
 
 /** 图片可点开灯箱，同时补上键盘可达性。v-html 内容没有组件层，只能在渲染后补属性 */
 function enhanceImages() {
-  const images = rootEl.value?.querySelectorAll('img[data-md-image]')
+  const images = rootEl.value?.querySelectorAll(MD_IMAGE_SELECTOR)
   if (!images) return
   images.forEach((image) => {
     image.tabIndex = 0
@@ -251,7 +269,7 @@ const copyTimers = new WeakMap()
 async function openLightbox(image) {
   const container = image.closest('.md-content')
   if (!container) return
-  const images = Array.from(container.querySelectorAll('img[data-md-image]'))
+  const images = Array.from(container.querySelectorAll(MD_IMAGE_SELECTOR))
   const index = images.indexOf(image)
   if (index < 0) return
   try {
@@ -324,7 +342,7 @@ onMounted(() => {
       return
     }
 
-    const image = target.closest('img[data-md-image]')
+    const image = target.closest(MD_IMAGE_SELECTOR)
     if (image) {
       event.preventDefault()
       openLightbox(image)
@@ -339,7 +357,7 @@ onMounted(() => {
     if (!(target instanceof Element)) return
     if (event.key !== 'Enter' && event.key !== ' ') return
     if (!rootEl.value?.contains(target)) return
-    const image = target.closest('img[data-md-image]')
+    const image = target.closest(MD_IMAGE_SELECTOR)
     if (!image) return
     event.preventDefault()
     openLightbox(image)
@@ -710,6 +728,12 @@ onUnmounted(() => {
   transition: opacity 0.2s ease;
 }
 
+/* 原始 HTML 图片保持作者给定的尺寸与行内排版，只接入灯箱 */
+.md-content img[data-md-lightbox] {
+  cursor: zoom-in;
+  transition: opacity 0.2s ease;
+}
+
 /* ===== 表格：只有横线，不画外框与表头底色 ===== */
 .md-content :where(table) {
   max-width: 100%;
@@ -994,11 +1018,13 @@ onUnmounted(() => {
 }
 
 /* ===== 图片可放大 ===== */
-.md-content img[data-md-image]:hover {
+.md-content img[data-md-image]:hover,
+.md-content img[data-md-lightbox]:hover {
   opacity: 0.92;
 }
 
-.md-content img[data-md-image]:focus-visible {
+.md-content img[data-md-image]:focus-visible,
+.md-content img[data-md-lightbox]:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 3px;
 }
