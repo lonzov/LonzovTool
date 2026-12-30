@@ -78,6 +78,7 @@ export async function openImageLightbox(urls, startIndex = 0, options = {}) {
       play: false,
     },
     loop: false,
+    preload: false,
     transition: true,
     keyboard: true,
     hidden() {
