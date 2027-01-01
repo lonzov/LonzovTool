@@ -34,7 +34,7 @@ const rootEl = ref(null)
 const { refresh: refreshOutline } = usePageOutline(
   rootEl,
   () =>
-    Array.from(rootEl.value?.querySelectorAll('.md-content :is(h1, h2, h3)') || [])
+    Array.from(rootEl.value?.querySelectorAll('.md-content h1, .md-content h2, .md-content h3') || [])
       .filter((el) => el.id)
       .map((el) => ({
         key: el.id,
