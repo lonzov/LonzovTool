@@ -5,6 +5,7 @@
       <div class="footer-content">
         <div class="footer-section footer-info">
           <p class="footer-copyright">© 浪小舟 2025~{{ currentYear }} 保留所有权利.</p>
+          <p class="footer-disclaimer">本站为非官方粉丝站点，与 Mojang Studios 及 Microsoft 无从属关系，亦未获其批准或支持。</p>
           <p class="footer-disclaimer">"Minecraft" 以及 "我的世界" 为 Mojang Synergies AB 的商标.</p>
           <p class="footer-third-party">第三方网站内容由其运营者负责，请自行判断，与本站无关.</p>
           <p class="footer-uptime" @click="handleUptimeClick">
