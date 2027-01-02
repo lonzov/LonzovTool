@@ -1,0 +1,62 @@
+// ===== 字形表 =====
+const DIGITS = '0123456789'
+const LOWER = 'abcdefghijklmnopqrstuvwxyz'
+const UPPER = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+const ALNUM = DIGITS + LOWER + UPPER
+
+// 目标串必须与源串严格同位对齐：某位没有字形就写 NO_GLYPH 占位，该位原样输出。
+// 不能用「少写一个字符」表达缺失 —— 那会让后面每一位静默前移一格，人眼在 62 位的
+// Unicode 串上根本数不出来（上角标表历史上就这么错过一次，q 之后全体错位）。
+const NO_GLYPH = '-'
+
+// 借位规则：Unicode 没有该位的下标字形时借同音希腊下标（β→b、γ→g、φ→f），连希腊字母也没有的
+// （c d q）留空位原样输出。w/y/z 用的是 Unicode 18.0 新增的真下标，字体还没跟上时可能显示为空。
+const SUB_ROW = 'ₐᵦ--ₑᵩᵧₕᵢⱼₖₗₘₙₒₚ-ᵣₛₜᵤᵥ₝ₓ₞₟'
+const SUP_ROW = 'ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖ-ʳˢᵗᵘᵛʷˣʸᶻ'
+// 上角标大写：专供的大写修饰字母只有 A B D E G H I J K L M N O P R T U V W，
+// 其余借同位的小写上角标（ᶜ ᶠ ˢ ˣ ʸ ᶻ），Q 两套都没有
+const SUP_UPPER_ROW = 'ᴬᴮᶜᴰᴱᶠᴳᴴᴵᴶᴷᴸᴹᴺᴼᴾ-ᴿˢᵀᵁⱽᵂˣʸᶻ'
+
+// 全角区偏移：ASCII 的数字与字母加 0xFEE0 即对应全角字形
+const FULLWIDTH_OFFSET = 0xFEE0
+const toFullwidth = (chars) =>
+  [...chars].map((c) => String.fromCharCode(c.charCodeAt(0) + FULLWIDTH_OFFSET)).join('')
+
+const MODES = [
+  { label: '衬线体', value: 'fullwidth', source: ALNUM, target: toFullwidth(ALNUM) },
+  { label: '上角标 - 仅部分', value: 'superscript', source: ALNUM, target: '⁰¹²³⁴⁵⁶⁷⁸⁹' + SUP_ROW + SUP_UPPER_ROW },
+  // 下标没有任何大写专供字形，大写行直接复用小写行，同一字母的大小写输出一致
+  { label: '下角标 - 仅部分', value: 'subscript', source: ALNUM, target: '₀₁₂₃₄₅₆₇₈₉' + SUB_ROW + SUB_ROW },
+  { label: '类拉丁文 - 仅大写', value: 'latin', source: UPPER, target: 'ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡxʏᴢ' },
+]
+
+// 按码点对齐建表，避免目标串混入星面字符时整表错位；占位位不写表，转换时原样输出
+const MODE_TABLES = new Map(
+  MODES.map(({ value, source, target }) => {
+    const glyphs = [...target]
+    const table = []
+    for (let i = 0; i < source.length; i++) {
+      if (glyphs[i] && glyphs[i] !== NO_GLYPH) table[source.charCodeAt(i)] = glyphs[i]
+    }
+    return [value, table]
+  }),
+)
+
+/** 逐码点查表；代理对与表外字符都取不到值，按原字符输出 */
+function transformText(text, mode) {
+  const table = MODE_TABLES.get(mode)
+  if (!table) return text
+
+  let result = ''
+  for (let i = 0; i < text.length; i++) {
+    result += table[text.charCodeAt(i)] ?? text[i]
+  }
+  return result
+}
+
+export default {
+  generate({ text, options }) {
+    if (!text.trim()) throw new Error('请输入需要转换的文本')
+    return { text: transformText(text, options.mode) }
+  },
+}

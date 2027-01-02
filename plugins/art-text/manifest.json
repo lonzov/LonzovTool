@@ -1,0 +1,44 @@
+{
+    "id": "art-text-converter",
+    "name": "艺术字转换",
+    "version": "1.0.0",
+    "apiVersion": 1,
+    "entry": "index.js",
+    "preview": "{\"rawtext\":[{\"text\":\"§eＡＢＣ§2ａｂｃ§f１２３\"}]}",
+    "license": "open-attribution",
+    "description": "将文本中的数字和字母转换为艺术字，支持衬线体、上角标、下角标和类拉丁文。",
+    "category": "转换器",
+    "tags": [
+        "艺术字",
+        "文本",
+        "转换"
+    ],
+    "textInput": true,
+    "fields": [
+        {
+            "key": "mode",
+            "type": "select",
+            "label": "转换模式",
+            "default": "fullwidth",
+            "persist": true,
+            "options": [
+                {
+                    "label": "衬线体",
+                    "value": "fullwidth"
+                },
+                {
+                    "label": "上角标 - 仅部分",
+                    "value": "superscript"
+                },
+                {
+                    "label": "下角标 - 仅部分",
+                    "value": "subscript"
+                },
+                {
+                    "label": "类拉丁文 - 仅大写",
+                    "value": "latin"
+                }
+            ]
+        }
+    ]
+}

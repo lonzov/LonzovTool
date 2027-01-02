@@ -349,6 +349,7 @@ docs:
   design-guidelines.md: 设计细则，组件选型判据、容器层级、布局栅格断点与 80% 交付自检
   selector.md: 选择器参数参考，各参数的可选值、示例与编辑器形态要求
   api-integration.md: 前端侧接口集成约束、开发环境矩阵与管理能力边界
+plugins/: T显编辑器插件目录，存放官方插件
 .env.example: 环境配置模板，复制为 .env 后填写外部字体路径、游戏字体版本号与部署配置（.env 不参与 git）
 AGENTS.md: AI 协作规则（核心原则、开发规范、Git 规范、设计规范、接口集成规范），CLAUDE.md 以 @ 导入指向本文件
 LICENSES/: 被译入/内置的第三方代码的许可证全文，按 REUSE 规范以 SPDX 标识符命名；完整 vendored 的库（如 src/vendor/mcfc）许可证随代码放在各自目录内
